@@ -1,0 +1,12 @@
+[Unit]
+Description=Refresh OSM planet PBF and winter_sports extract
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=lola
+Environment=OSM_DIR=/mnt/ski-data/osm
+ExecStart=/home/lola/globalskiatlas_data/scripts/workhorses/update_planet.sh
+Nice=10
+IOSchedulingClass=idle

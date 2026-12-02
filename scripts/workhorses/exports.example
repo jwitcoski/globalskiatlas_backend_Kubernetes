@@ -1,0 +1,4 @@
+# /etc/exports on OptiPlex 9010 (192.168.68.40)
+# Planet is read-only. Combined parquet and resort-jobs are read-write.
+/mnt/ski-data/osm     192.168.68.58(ro,sync,no_subtree_check) 192.168.68.59(ro,sync,no_subtree_check)
+/mnt/ski-data/output  192.168.68.58(rw,sync,no_subtree_check,no_root_squash) 192.168.68.59(rw,sync,no_subtree_check,no_root_squash)

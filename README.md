@@ -8,6 +8,7 @@ Part of [Vector Scope AI](https://vectorscopeai.com) / **VectorLedger** — coll
 
 - **Run by region:** See [docs/RUN_BY_REGION.md](docs/RUN_BY_REGION.md) for Docker and world-pipeline usage.
 - **Local workflow:** See [docs/LOCAL_WORKFLOW.md](docs/LOCAL_WORKFLOW.md).
+- **LAN workhorses (planet PBF):** See [docs/WORKHORSES.md](docs/WORKHORSES.md).
 - **Mapper workflow (QGIS):** See [docs/MAPPER_WORKFLOW.md](docs/MAPPER_WORKFLOW.md).
 - **CI/CD (local → GitHub → Actions → AWS):** See [docs/WORKFLOW_SETUP.md](docs/WORKFLOW_SETUP.md) to establish build-and-push to ECR and optional ECS runs.
 

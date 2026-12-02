@@ -16,22 +16,35 @@ echo "PBF: $PBF_URL | Output: $DATA | S3: s3://${S3_BUCKET:-}${S3_BUCKET:+/}$REG
 
 mkdir -p "$DB" "$DATA"
 
-# 1. Download PBF (retry once if verification fails)
-echo "[1/11] Downloading PBF..."
-wget -q --progress=bar:force -O "$DB/planet.osm.pbf" "$PBF_URL"
-for attempt in 1 2; do
-  if [ -s "$DB/planet.osm.pbf" ] && ogrinfo -al -so "$DB/planet.osm.pbf" >/dev/null 2>&1; then
-    echo "Download complete."
-    break
-  fi
-  if [ "$attempt" -eq 1 ]; then
-    echo "Verification failed; retrying download..."
-    wget -q --progress=bar:force -O "$DB/planet.osm.pbf" "$PBF_URL"
-  else
-    echo "Error: PBF download failed verification (corrupt or unreadable)." >&2
-    exit 1
-  fi
-done
+# 1. Local region PBF from the planet cut, or download from Geofabrik
+mkdir -p "$DB"
+if [ -n "${LOCAL_PBF:-}" ] && [ -f "$LOCAL_PBF" ]; then
+  echo "[1/11] Using local PBF $LOCAL_PBF"
+  ln -sfn "$LOCAL_PBF" "$DB/planet.osm.pbf"
+elif [ -f "${PLANET_PBF:-}" ]; then
+  echo "[1/11] Using PLANET_PBF $PLANET_PBF"
+  ln -sfn "$PLANET_PBF" "$DB/planet.osm.pbf"
+else
+  echo "[1/11] Downloading PBF..."
+  wget -q --progress=bar:force -O "$DB/planet.osm.pbf" "$PBF_URL"
+  for attempt in 1 2; do
+    if [ -s "$DB/planet.osm.pbf" ] && ogrinfo -al -so "$DB/planet.osm.pbf" >/dev/null 2>&1; then
+      echo "Download complete."
+      break
+    fi
+    if [ "$attempt" -eq 1 ]; then
+      echo "Verification failed; retrying download..."
+      wget -q --progress=bar:force -O "$DB/planet.osm.pbf" "$PBF_URL"
+    else
+      echo "Error: PBF download failed verification (corrupt or unreadable)." >&2
+      exit 1
+    fi
+  done
+fi
+if [ ! -s "$DB/planet.osm.pbf" ]; then
+  echo "Error: no PBF at $DB/planet.osm.pbf" >&2
+  exit 1
+fi
 
 # 2. Extract winter_sports to ski_areas.geojson
 echo "[2/11] Extracting winter_sports..."

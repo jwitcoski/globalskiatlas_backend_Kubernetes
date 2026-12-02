@@ -1,0 +1,2 @@
+/data/osm 192.168.68.0/24(ro,sync,no_subtree_check,no_root_squash,fsid=1)
+/data/output 192.168.68.0/24(rw,sync,no_subtree_check,no_root_squash,fsid=2)

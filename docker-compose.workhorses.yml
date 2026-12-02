@@ -1,0 +1,80 @@
+# Leader on 9010 queues phase regions. Workers on 9010, 3070, and homeserver
+# claim jobs and extract OSM from the shared planet PBF.
+# PLANET_DIR default: /mnt/ski-data/osm  SKI_DATA default: /mnt/ski-data/output
+
+x-worker: &worker
+  image: globalskiatlas-pipeline
+  restart: unless-stopped
+  environment:
+    ACTION: region-worker
+    DATA_ROOT: /data
+    PLANET_PBF: /osm/planet.osm.pbf
+    PLANET_READY: /osm/planet.ready
+    SCRATCH: /scratch
+    BOUNDARIES: /app/boundaries
+    S3_BUCKET: ""
+  volumes:
+    - ${SKI_DATA:-/mnt/ski-data/output}:/data
+    - ${PLANET_DIR:-/mnt/ski-data/osm}:/osm:ro
+    - ${SCRATCH_DIR:-/mnt/ski-data/scratch}:/scratch
+  deploy:
+    resources:
+      limits:
+        cpus: "2"
+        memory: 6G
+
+services:
+  leader:
+    image: globalskiatlas-pipeline
+    restart: unless-stopped
+    command: ["python", "scripts/run_one_resort.py"]
+    environment:
+      ACTION: leader
+      DATA_ROOT: /data
+      PLANET_PBF: /osm/planet.osm.pbf
+      PLANET_READY: /osm/planet.ready
+      WINTER_SPORTS_PBF: /osm/winter_sports.osm.pbf
+      SKIP_S3: "1"
+      SKIP_WIKI: "1"
+      SKIP_PMTILES: "1"
+      SKIP_INVALIDATE: "1"
+      SKIP_DISCOVER: "1"
+      BOUNDARIES: /app/boundaries
+      WORK_DIR: /tmp/one_resort
+    volumes:
+      - ${SKI_DATA:-/mnt/ski-data/output}:/data
+      - ${PLANET_DIR:-/mnt/ski-data/osm}:/osm:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 2G
+
+  worker:
+    <<: *worker
+    command: ["python", "-u", "scripts/region_worker.py"]
+
+  discover:
+    image: globalskiatlas-pipeline
+    restart: unless-stopped
+    command:
+      - sh
+      - -c
+      - |
+        while true; do
+          python scripts/run_one_resort.py || true
+          python -c "import datetime,time; now=datetime.datetime.now(datetime.timezone.utc); nxt=now.replace(hour=7,minute=0,second=0,microsecond=0); nxt=nxt+datetime.timedelta(days=1) if nxt<=now else nxt; time.sleep((nxt-now).total_seconds())"
+        done
+    environment:
+      ACTION: discover
+      DATA_ROOT: /data
+      PLANET_PBF: /osm/planet.osm.pbf
+      PLANET_READY: /osm/planet.ready
+      WINTER_SPORTS_PBF: /osm/winter_sports.osm.pbf
+      SKIP_S3: "1"
+      DISCOVER_MAX: ${DISCOVER_MAX:-8}
+      BOUNDARIES: /app/boundaries
+      WORK_DIR: /tmp/one_resort
+    volumes:
+      - ${SKI_DATA:-/mnt/ski-data/output}:/data
+      - ${PLANET_DIR:-/mnt/ski-data/osm}:/osm:ro

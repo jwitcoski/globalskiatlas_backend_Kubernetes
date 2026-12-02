@@ -1,0 +1,24 @@
+# Ordered GIS update phases. Prefixes match REGION paths from regions.yaml.
+# Later phases do not re-run earlier prefixes. "rest" is everything not claimed above.
+phases:
+  - name: north-america
+    prefixes:
+      - north-america/
+  - name: europe
+    prefixes:
+      - europe/
+  - name: asia/china
+    prefixes:
+      - asia/china
+  - name: asia/japan
+    prefixes:
+      - asia/japan
+  - name: rest
+    prefixes:
+      - asia/
+      - africa
+      - south-america
+      - australia-oceania
+    exclude:
+      - asia/china
+      - asia/japan

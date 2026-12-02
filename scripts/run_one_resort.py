@@ -1,22 +1,16 @@
 #!/usr/bin/env python3
-"""One resort: live Overpass, existing pipeline scripts, patch region + combined parquet.
+"""One resort: local planet PBF via osmium, patch region + combined parquet.
 
-Env: ACTION (update|add|delete|batch), WINTER_SPORTS_ID, REGION, NAME, COUNTRY, STATE,
-LAT, LON, JOB_ID, S3_BUCKET, BOUNDARIES, OVERPASS_URL, OVERPASS_TIMEOUT, MAPLARK_API_KEY,
-MAPLARK_URL, MAPLARK_MAX_AROUND_M.
+Env: ACTION (update|add|delete|batch|sweep|leader|worker), WINTER_SPORTS_ID, REGION,
+NAME, COUNTRY, STATE, LAT, LON, JOB_ID, S3_BUCKET, BOUNDARIES, PLANET_PBF,
+PLANET_READY, DATA_ROOT.
 
-ACTION=batch first asks Overpass for named landuse=winter_sports ways and
-relations. Any id missing from combined/ski_areas.parquet, the delete skip list,
-and the job inbox is queued as an add. DISCOVER_MAX (default 8) caps how many
-new resorts one night starts. A state that is not its own extract, such as
-Shizuoka inside Chubu, is filed under the Geofabrik region that contains it.
-A country with no extract is added when Geofabrik publishes one. One resort
-that fails is recorded and removed from the queue so the rest of the batch runs.
+OSM comes from PLANET_PBF on the 9010 share (osmium getid/extract). Public
+Overpass and MapLark are off unless ALLOW_REMOTE_OSM=1.
 
-When every public Overpass mirror fails (timeout, 502, etc.), the same query is
-retried once against MapLark's Overpass-compatible interpreter if MAPLARK_API_KEY
-is set. MapLark needs a spatial anchor for tag filters, so planet-wide discovery
-still depends on Overpass.
+ACTION=leader queues the next phase region when inbox and claimed are empty.
+ACTION=worker claims one inbox job at a time. ACTION=batch discovers named
+landuse=winter_sports missing from the catalog (cap DISCOVER_MAX).
 
 Set DATA_ROOT to a local output directory (the Docker host volume) to read and
 write that catalog locally. When a region finishes, the region parquet and DEM
@@ -51,6 +45,9 @@ import pandas as pd
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "scripts"))
+import planet_osm
+import update_phases
 TABLES = (
     "ski_areas.parquet",
     "lifts.parquet",
@@ -257,13 +254,21 @@ def _expand(bbox, meters: float) -> tuple[float, float, float, float]:
 
 
 def fetch_winter_sports(wid: str) -> dict | None:
-    data = overpass(f"[out:json][timeout:90];(way({wid});relation({wid}););out geom;")
-    for el in data.get("elements") or []:
-        tags = el.get("tags") or {}
-        if tags.get("landuse") == "winter_sports" or tags.get("leisure") == "ski_resort":
-            return el
-    els = data.get("elements") or []
-    return els[0] if els else None
+    if os.environ.get("ALLOW_REMOTE_OSM") == "1":
+        data = overpass(f"[out:json][timeout:90];(way({wid});relation({wid}););out geom;")
+        for el in data.get("elements") or []:
+            tags = el.get("tags") or {}
+            if tags.get("landuse") == "winter_sports" or tags.get("leisure") == "ski_resort":
+                return el
+        els = data.get("elements") or []
+        return els[0] if els else None
+    work = Path(os.environ.get("WORK_DIR", "/tmp/one_resort"))
+    work.mkdir(parents=True, exist_ok=True)
+    el = planet_osm.fetch_element(str(wid), work)
+    if el:
+        cut = planet_osm.region_pbf()
+        _note_osm_source(f"region:{os.environ.get('REGION')}" if cut else "planet")
+    return el
 
 
 _COUNTRY_REGION_SLUG = {
@@ -676,31 +681,47 @@ def _centroid(el: dict) -> tuple[float, float]:
 
 
 def search_by_name(name: str, state: str, country: str, lat: str, lon: str) -> list[dict]:
-    safe = name.replace('"', "")
+    if os.environ.get("ALLOW_REMOTE_OSM") == "1":
+        safe = name.replace('"', "")
+        if lat and lon:
+            clause = f'(around:40000,{lat},{lon})'
+            area = ""
+        else:
+            admin = state or country
+            if not admin:
+                raise SystemExit("add needs state, country, or lat/lon")
+            area = f'area["name"="{admin}"]->.searchArea;'
+            clause = "(area.searchArea)"
+        query = (
+            f'[out:json][timeout:90];{area}'
+            f'(way["landuse"="winter_sports"]["name"~"{safe}",i]{clause};'
+            f'relation["landuse"="winter_sports"]["name"~"{safe}",i]{clause};);out ids;'
+        )
+        return [el for el in (overpass(query).get("elements") or []) if el.get("type") in ("way", "relation")]
+    work = Path(os.environ.get("WORK_DIR", "/tmp/one_resort"))
+    work.mkdir(parents=True, exist_ok=True)
+    bbox = None
     if lat and lon:
-        clause = f'(around:40000,{lat},{lon})'
-        area = ""
-    else:
-        admin = state or country
-        if not admin:
-            raise SystemExit("add needs state, country, or lat/lon")
-        area = f'area["name"="{admin}"]->.searchArea;'
-        clause = "(area.searchArea)"
-    query = (
-        f'[out:json][timeout:90];{area}'
-        f'(way["landuse"="winter_sports"]["name"~"{safe}",i]{clause};'
-        f'relation["landuse"="winter_sports"]["name"~"{safe}",i]{clause};);out ids;'
-    )
-    return [el for el in (overpass(query).get("elements") or []) if el.get("type") in ("way", "relation")]
+        lat_f, lon_f = float(lat), float(lon)
+        bbox = _expand((lon_f, lat_f, lon_f, lat_f), 40000)
+    _note_osm_source("planet")
+    return planet_osm.search_named(name, bbox, work)
 
 
 def fetch_nearby(el: dict, wid: str) -> list[dict]:
     bbox = _expand(_bbox(el), RADIUS_M)
-    s, w, n, e = bbox[1], bbox[0], bbox[3], bbox[2]
-    data = overpass(f"[out:json][timeout:180];(node({s},{w},{n},{e});way({s},{w},{n},{e});relation({s},{w},{n},{e}););out geom;")
+    if os.environ.get("ALLOW_REMOTE_OSM") == "1":
+        s, w, n, e = bbox[1], bbox[0], bbox[3], bbox[2]
+        data = overpass(f"[out:json][timeout:180];(node({s},{w},{n},{e});way({s},{w},{n},{e});relation({s},{w},{n},{e}););out geom;")
+        elements = data.get("elements") or []
+    else:
+        work = Path(os.environ.get("WORK_DIR", "/tmp/one_resort"))
+        work.mkdir(parents=True, exist_ok=True)
+        elements = planet_osm.fetch_bbox_elements(bbox, work, f"near-{wid}")
+        _note_osm_source("planet")
     name = (el.get("tags") or {}).get("name") or ""
     out = []
-    for item in data.get("elements") or []:
+    for item in elements:
         item = dict(item)
         item["winter_sports_id"] = int(wid) if str(wid).isdigit() else wid
         item["winter_sports_type"] = el.get("type") or "way"
@@ -944,6 +965,94 @@ def _inbox_keys(s3, bucket: str, folder: str = "inbox") -> list[str]:
     return keys
 
 
+def _claim_inbox_job(s3, bucket: str, folder: str = "region-inbox") -> tuple[str, dict] | None:
+    """Atomically move one inbox JSON to claimed/. Returns (claimed_key, body)."""
+    root = _local_root()
+    if root is None:
+        return None
+    inbox = root / "resort-jobs" / folder
+    claimed_dir = root / "resort-jobs" / "claimed"
+    claimed_dir.mkdir(parents=True, exist_ok=True)
+    for path in sorted(inbox.glob("*.json")) if inbox.is_dir() else []:
+        dest = claimed_dir / path.name
+        try:
+            os.rename(path, dest)
+        except FileExistsError:
+            continue
+        except OSError:
+            continue
+        try:
+            body = json.loads(dest.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            dest.unlink(missing_ok=True)
+            continue
+        return f"resort-jobs/claimed/{dest.name}", body
+    return None
+
+
+def _requeue_stale_claimed(max_age_s: int = 21600) -> int:
+    root = _local_root()
+    if root is None:
+        return 0
+    claimed = root / "resort-jobs" / "claimed"
+    inbox = root / "resort-jobs" / "region-inbox"
+    if not claimed.is_dir():
+        return 0
+    inbox.mkdir(parents=True, exist_ok=True)
+    moved = 0
+    now = time.time()
+    for path in claimed.glob("*.json"):
+        if now - path.stat().st_mtime < max_age_s:
+            continue
+        dest = inbox / path.name
+        try:
+            os.rename(path, dest)
+            moved += 1
+            print("requeued stale", path.name, flush=True)
+        except OSError:
+            continue
+    return moved
+
+
+def _inbox_busy(s3, bucket: str) -> bool:
+    if _inbox_keys(s3, bucket, "region-inbox"):
+        return True
+    if _inbox_keys(s3, bucket, "inbox"):
+        return True
+    if _inbox_keys(s3, bucket, "claimed"):
+        return True
+    return False
+
+
+_TABLE_LOCK_FD = None
+
+
+def _hold_table_lock() -> None:
+    """Short exclusive lock while patching shared parquet on DATA_ROOT."""
+    global _TABLE_LOCK_FD
+    root = _local_root()
+    if root is None:
+        return
+    import fcntl
+
+    path = root / "resort-jobs" / "tables.flock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = open(path, "a+", encoding="utf-8")
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    _TABLE_LOCK_FD = fd
+
+
+def _release_table_lock() -> None:
+    global _TABLE_LOCK_FD
+    if _TABLE_LOCK_FD is None:
+        return
+    import fcntl
+
+    fcntl.flock(_TABLE_LOCK_FD, fcntl.LOCK_UN)
+    _TABLE_LOCK_FD.close()
+    _TABLE_LOCK_FD = None
+
+
 def _download(s3, bucket: str, key: str, dest: Path) -> bool:
     from botocore.exceptions import ClientError
 
@@ -1088,7 +1197,7 @@ def write_run_status(s3, bucket: str) -> None:
             cursor = json.loads(cursor_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             cursor = {}
-    paths = _region_paths()
+    paths = _phase_paths(cursor)
     index = int(cursor.get("index") or 0)
     running = [row for row in recent if row["status"] == "running"][:5]
     processing = next((row.get("region") for row in running if row.get("region")), "")
@@ -1099,6 +1208,7 @@ def write_run_status(s3, bucket: str) -> None:
         "nextRegion": paths[index % len(paths)] if paths else "",
         "regionIndex": index,
         "regionCount": len(paths),
+        "phase": cursor.get("phase") or "",
         "counts": counts,
         "osm_sources": osm_sources,
         "running": running,
@@ -1956,17 +2066,22 @@ def new_named_ids(osm_ids: list[str], known: set[str], skipped: set[str], queued
 
 
 def _named_winter_sports_ids() -> list[str]:
-    query = (
-        "[out:json][timeout:180];"
-        '(way["landuse"="winter_sports"]["name"];'
-        'relation["landuse"="winter_sports"]["name"];);'
-        "out ids;"
-    )
-    ids = []
-    for el in overpass(query).get("elements") or []:
-        if el.get("type") in ("way", "relation") and el.get("id") is not None:
-            ids.append(str(el["id"]))
-    return ids
+    if os.environ.get("ALLOW_REMOTE_OSM") == "1":
+        query = (
+            "[out:json][timeout:180];"
+            '(way["landuse"="winter_sports"]["name"];'
+            'relation["landuse"="winter_sports"]["name"];);'
+            "out ids;"
+        )
+        ids = []
+        for el in overpass(query).get("elements") or []:
+            if el.get("type") in ("way", "relation") and el.get("id") is not None:
+                ids.append(str(el["id"]))
+        return ids
+    work = Path(os.environ.get("WORK_DIR", "/tmp/one_resort")) / "discover"
+    work.mkdir(parents=True, exist_ok=True)
+    _note_osm_source("planet")
+    return planet_osm.named_winter_sports_ids(work)
 
 
 def _queue_add(s3, bucket: str, wid: str) -> str:
@@ -2032,17 +2147,51 @@ def _resort_ids(frame: pd.DataFrame, region: str) -> list[str]:
     return ids
 
 
+def _phase_list() -> list[dict]:
+    return update_phases.load_phases()
+
+
+def _phase_paths(cursor: dict | None = None) -> list[str]:
+    phases = _phase_list()
+    all_paths = _region_paths()
+    if not phases:
+        return all_paths
+    name = (cursor or {}).get("phase") or phases[0]["name"]
+    phase = next((p for p in phases if p.get("name") == name), phases[0])
+    return update_phases.paths_for_phase(phase, all_paths)
+
+
+def _advance_phase_cursor(cursor: dict, queued_region: str, nxt_index: int, paths: list[str]) -> dict:
+    phases = _phase_list()
+    name = cursor.get("phase") or (phases[0]["name"] if phases else "")
+    if nxt_index != 0 or not phases:
+        return {"index": nxt_index, "region": queued_region, "phase": name}
+    idx = update_phases.phase_index(phases, name)
+    nxt_phase = phases[(idx + 1) % len(phases)]
+    print(f"sweep: phase {name} done, starting {nxt_phase['name']}", flush=True)
+    return {"index": 0, "region": queued_region, "phase": nxt_phase["name"]}
+
+
 def sweep_region(s3, bucket: str, work: Path) -> int:
     """Queue an update for every resort in the next state or province.
 
     Empty regions are skipped in the same pass. The cursor then moves to the
-    following region, so one pass covers one populated region.
+    following region, so one pass covers one populated region. Phases come
+    from config/update_phases.yaml.
     """
-    paths = _region_paths()
-    if not paths:
-        print("sweep: no regions", flush=True)
-        return 0
     cursor = _read_json_key(s3, bucket, "resort-jobs/region-cursor.json") or {}
+    if not cursor.get("phase"):
+        phases = _phase_list()
+        if phases:
+            cursor["phase"] = phases[0]["name"]
+            cursor["index"] = int(cursor.get("index") or 0)
+    paths = _phase_paths(cursor)
+    if not paths:
+        print("sweep: no regions in phase", cursor.get("phase"), flush=True)
+        if _phase_list():
+            nxt = _advance_phase_cursor(cursor, "", 0, paths)
+            _store_bytes(s3, bucket, "resort-jobs/region-cursor.json", json.dumps(nxt).encode())
+        return 0
     start = int(cursor.get("index") or 0) % len(paths)
     known_path = work / "sweep_ski_areas.parquet"
     if not _download(s3, bucket, "combined/ski_areas.parquet", known_path):
@@ -2078,8 +2227,11 @@ def sweep_region(s3, bucket: str, work: Path) -> int:
             "jobId": f"sweep-{wid}",
         }).encode())
     nxt = (index + 1) % len(paths)
-    _store_bytes(s3, bucket, "resort-jobs/region-cursor.json", json.dumps({"index": nxt, "region": region}).encode())
-    print(f"sweep: queued {len(ids)} in {region}; next {paths[nxt]}", flush=True)
+    cursor_out = _advance_phase_cursor(cursor, region, nxt, paths)
+    _store_bytes(s3, bucket, "resort-jobs/region-cursor.json", json.dumps(cursor_out).encode())
+    next_paths = _phase_paths(cursor_out)
+    next_region = next_paths[cursor_out["index"] % len(next_paths)] if next_paths else ""
+    print(f"sweep: queued {len(ids)} in {region}; phase {cursor_out.get('phase')} next {next_region}", flush=True)
     write_run_status(s3, bucket)
     return len(ids)
 
@@ -2413,8 +2565,12 @@ def _publish_resort_tables(s3, bucket: str, work: Path, wid: str, region: str) -
     if os.environ.get("HOLD_PUBLISH") == "1" and _local_root() and os.environ.get("ACTION") != "delete":
         _hold_resort_publish(work, wid, region)
         return
-    for prefix in (region, "combined"):
-        patch_prefix(s3, bucket, prefix, work, wid, publish=True)
+    _hold_table_lock()
+    try:
+        for prefix in (region, "combined"):
+            patch_prefix(s3, bucket, prefix, work, wid, publish=True)
+    finally:
+        _release_table_lock()
 
 
 def run_batch() -> int:
@@ -2508,8 +2664,90 @@ def run_batch() -> int:
     return 0
 
 
+def _apply_job_env(body: dict) -> None:
+    os.environ["ACTION"] = body.get("action") or "update"
+    os.environ["WINTER_SPORTS_ID"] = str(body.get("winter_sports_id") or "")
+    os.environ["REGION"] = str(body.get("region") or "")
+    os.environ["NAME"] = str(body.get("name") or "")
+    os.environ["COUNTRY"] = str(body.get("country") or "")
+    os.environ["STATE"] = str(body.get("state") or "")
+    os.environ["LAT"] = str(body.get("lat") or "")
+    os.environ["LON"] = str(body.get("lon") or "")
+    os.environ["JOB_ID"] = str(body.get("jobId") or "")
+    os.environ["WORK_DIR"] = str(Path("/tmp/one_resort") / (os.environ["JOB_ID"] or uuid.uuid4().hex))
+
+
+def run_leader() -> int:
+    """Queue the next phase region when no jobs are in flight. Does not run resorts."""
+    bucket = os.environ.get("S3_BUCKET", "globalskiatlas-backend-k8s-output")
+    s3 = None if _local_root() else _s3()
+    while True:
+        try:
+            planet_osm.wait_planet_ready()
+        except SystemExit as exc:
+            print("leader:", exc, flush=True)
+            time.sleep(60)
+            continue
+        _requeue_stale_claimed()
+        if _inbox_busy(s3, bucket):
+            print("leader: workers busy, not queueing", flush=True)
+        else:
+            _flush_region_publish(s3, bucket)
+            work = Path(os.environ.get("WORK_DIR", "/tmp/one_resort"))
+            work.mkdir(parents=True, exist_ok=True)
+            sweep_region(s3, bucket, work / "sweep")
+            if os.environ.get("SKIP_DISCOVER") != "1":
+                discover_named_resorts(s3, bucket, work / "discover")
+        write_run_status(s3, bucket)
+        time.sleep(int(os.environ.get("LEADER_SLEEP", "30")))
+
+
+def run_worker() -> int:
+    """Claim one inbox job, run it, repeat."""
+    bucket = os.environ.get("S3_BUCKET", "globalskiatlas-backend-k8s-output")
+    s3 = None if _local_root() else _s3()
+    while True:
+        try:
+            planet_osm.wait_planet_ready()
+        except SystemExit as exc:
+            print("worker:", exc, flush=True)
+            time.sleep(30)
+            continue
+        claimed = _claim_inbox_job(s3, bucket, "region-inbox") or _claim_inbox_job(s3, bucket, "inbox")
+        if not claimed:
+            time.sleep(int(os.environ.get("WORKER_SLEEP", "15")))
+            continue
+        key, body = claimed
+        _apply_job_env(body)
+        work_dir = Path(os.environ["WORK_DIR"])
+        work_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            code = run_job()
+        except (Exception, SystemExit) as exc:
+            detail = exc.code if isinstance(exc, SystemExit) else exc
+            print(f"worker: {key} failed ({detail})", flush=True)
+            code = 1
+        if code not in (0, 1, 2, 3, 28):
+            inbox_name = Path(key).name
+            root = _local_root()
+            if root:
+                src = root / key
+                dest = root / "resort-jobs" / "region-inbox" / inbox_name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                if src.is_file():
+                    os.replace(src, dest)
+        else:
+            _remove_key(s3, bucket, key)
+        if work_dir.is_dir() and work_dir.parent == Path("/tmp/one_resort"):
+            shutil.rmtree(work_dir, ignore_errors=True)
+
+
 def main() -> int:
     action = os.environ.get("ACTION", "update")
+    if action == "leader":
+        return run_leader()
+    if action == "worker":
+        return run_worker()
     if action == "sweep":
         os.environ["SKIP_DISCOVER"] = "1"
         _hold_runner_lock()
@@ -2530,6 +2768,18 @@ def main() -> int:
     if action == "batch":
         _hold_runner_lock()
         return run_batch()
+    if action == "discover":
+        planet_osm.wait_planet_ready()
+        bucket = os.environ.get("S3_BUCKET", "globalskiatlas-backend-k8s-output")
+        s3 = None if _local_root() else _s3()
+        work = Path(os.environ.get("WORK_DIR", "/tmp/one_resort")) / "discover"
+        work.mkdir(parents=True, exist_ok=True)
+        return 0 if discover_named_resorts(s3, bucket, work) >= 0 else 1
+    return run_job()
+
+
+def run_job() -> int:
+    action = os.environ.get("ACTION", "update")
     wid = os.environ.get("WINTER_SPORTS_ID", "")
     region = os.environ.get("REGION", "")
     job_id = os.environ.get("JOB_ID", "")

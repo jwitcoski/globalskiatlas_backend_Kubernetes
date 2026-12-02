@@ -1,12 +1,15 @@
 """Patching one winter_sports_id drops the old row and keeps the new one."""
+import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from run_one_resort import (
+    _claim_inbox_job,
     _maplark_adapt_query,
     _osm_host_label,
     replace_resort_rows,
@@ -70,6 +73,24 @@ def test_wiki_stats_leave_the_article_alone():
     assert with_essay["ExpressionAttributeValues"][":essay"] == {"S": "# Montage\n\nA hill."}
 
 
+def test_claim_inbox_job():
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        os.environ["DATA_ROOT"] = str(root)
+        inbox = root / "resort-jobs" / "region-inbox"
+        inbox.mkdir(parents=True)
+        job = {"action": "update", "winter_sports_id": "1", "jobId": "sweep-1"}
+        (inbox / "sweep-1.json").write_text(json.dumps(job), encoding="utf-8")
+        claimed = _claim_inbox_job(None, "bucket", "region-inbox")
+        assert claimed is not None
+        key, body = claimed
+        assert key.endswith("sweep-1.json")
+        assert body["winter_sports_id"] == "1"
+        assert not (inbox / "sweep-1.json").exists()
+        assert (root / "resort-jobs" / "claimed" / "sweep-1.json").is_file()
+        os.environ.pop("DATA_ROOT", None)
+
+
 def test_osm_host_label():
     assert _osm_host_label("https://overpass-api.de/api/interpreter") == "Overpass (de)"
     assert _osm_host_label("https://overpass.kumi.systems/api/interpreter") == "Overpass (kumi)"
@@ -82,4 +103,5 @@ if __name__ == "__main__":
     test_maplark_adapt_query()
     test_wiki_stats_leave_the_article_alone()
     test_osm_host_label()
+    test_claim_inbox_job()
     print("check ok")
