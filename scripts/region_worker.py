@@ -15,6 +15,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 import cut_region_pbfs  # noqa: E402
 import update_phases  # noqa: E402
+import worker_status  # noqa: E402
 from list_regions_for_pipeline import load_region_rows  # noqa: E402
 
 
@@ -76,9 +77,16 @@ def already_done(region: str) -> bool:
 def claim(region: str) -> bool:
     lock = claim_dir(region)
     lock.parent.mkdir(parents=True, exist_ok=True)
+    host = os.environ.get("HOSTNAME") or ""
+    if lock.is_dir():
+        marker = lock / "host"
+        try:
+            return marker.read_text(encoding="utf-8").strip() == host
+        except OSError:
+            return False
     try:
         lock.mkdir()
-        (lock / "host").write_text(os.environ.get("HOSTNAME") or "", encoding="utf-8")
+        (lock / "host").write_text(host, encoding="utf-8")
         return True
     except FileExistsError:
         return False
@@ -141,21 +149,33 @@ def discard_cut() -> None:
 def main() -> int:
     wait_planet()
     scratch_dir().mkdir(parents=True, exist_ok=True)
+    worker_status.set_activity(state="idle", item="waiting for a region")
+    worker_status.start_heartbeat()
     while True:
         job = next_region()
         if not job:
+            worker_status.set_activity(state="idle", item="idle")
             print("region-worker: idle", flush=True)
             time.sleep(int(os.environ.get("WORKER_SLEEP", "30")))
             continue
         region, url, dist = job
         print(f"region-worker: claimed {region}", flush=True)
+        worker_status.set_activity(state="running", region=region, phase="cut", item=f"cutting {region}")
         try:
             pbf = cut_local(region, url)
             if pbf is None:
+                worker_status.set_activity(state="idle", region=region, phase="skip", item=f"skipped {region}")
                 mark_skip(region, "no geofabrik poly or extract failed")
                 continue
+            worker_status.set_activity(state="running", region=region, phase="pipeline", item=f"pipeline {region}")
             code = run_pipeline(region, pbf, dist)
             print(f"region-worker: {region} exit {code}", flush=True)
+            worker_status.set_activity(
+                state="idle" if os.environ.get("ONCE") == "1" else "running",
+                region=region,
+                phase="done" if code == 0 else "error",
+                item=f"{region} exit {code}",
+            )
         finally:
             discard_cut()
         if os.environ.get("ONCE") == "1":
