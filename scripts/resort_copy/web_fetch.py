@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -209,6 +210,21 @@ def _extract_blocks(html: str) -> list[str]:
     return blocks
 
 
+# A state batch is one resort at a time today. The cap still keeps two or three
+# JS pages from opening browsers together if a caller fetches in parallel.
+_CRAWL4AI_SLOTS = threading.Semaphore(2)
+
+
+def crawl4ai_markdown(url: str) -> str | None:
+    """Render one JavaScript page in a local browser. None when Crawl4AI is not installed."""
+    if not _CRAWL4AI_SLOTS.acquire(timeout=120):
+        return None
+    try:
+        return _crawl4ai_markdown(url)
+    finally:
+        _CRAWL4AI_SLOTS.release()
+
+
 def _crawl4ai_markdown(url: str) -> str | None:
     """One browser fetch. Used only when the HTML extract is too thin to use."""
     try:
@@ -239,7 +255,7 @@ def _read_page(html: str | None, url: str, *, name: str, about: bool) -> tuple[s
     body = _page_body(blocks, name=name, about_resort=about) if blocks else ""
     if len(excerpt) >= 200 or len(body) >= 200:
         return excerpt, body
-    markdown = _crawl4ai_markdown(url)
+    markdown = crawl4ai_markdown(url)
     if not markdown:
         return excerpt, body
     blocks = _blocks_from_text(markdown)

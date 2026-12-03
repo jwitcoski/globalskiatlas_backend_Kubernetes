@@ -433,6 +433,19 @@ class SearxSearch:
         ]
 
 
+def _markdown_page(body: str) -> dict[str, Any]:
+    text = body.strip()
+    title_match = re.match(r"\s*Title:\s*(.+)", text)
+    return {
+        "title": title_match.group(1).strip() if title_match else "",
+        "canonical_url": "",
+        "blocks": [text],
+        "text": text[:60000],
+        "links": [],
+        "script_count": 0,
+    }
+
+
 def jina_get(url: str, timeout: float = 25.0) -> HttpResult:
     """Read a JS-heavy page through Jina Reader (Markdown). Free tier; use only as a fallback."""
     target = url if url.startswith("http") else f"https://{url}"
@@ -647,8 +660,8 @@ class SourceRegistry:
     ) -> dict[str, Any] | None:
         """Fetch one page into the registry. Returns the source record, or None when the budget or policy refuses.
 
-        `prefer_reader` goes straight to Jina Reader: for a page already known to be a JS shell,
-        the plain fetch would only repeat the header and cookie notice.
+        `prefer_reader` renders a page already known to be a JS shell. Crawl4AI runs locally.
+        Jina is only used when that browser returns nothing.
         """
         known = self.known_url(url)
         if known and not force:
@@ -670,31 +683,15 @@ class SourceRegistry:
             return self._store(url, HttpResult(None, "", "", url, "disallowed by robots.txt"), None, "blocked", reason, topic)
         if prefer_reader:
             if self.fetcher is http_get:
-                jina = jina_get(url, timeout=max(20.0, self.budgets.fetch_timeout))
-                if jina.body and len(jina.body.strip()) >= 200 and not jina.error:
-                    body = jina.body.strip()
-                    title_match = re.match(r"\s*Title:\s*(.+)", body)
-                    md_page = {
-                        "title": title_match.group(1).strip() if title_match else "",
-                        "canonical_url": "",
-                        "blocks": [body],
-                        "text": body[:60000],
-                        "links": [],
-                        "script_count": 0,
-                    }
-                    self.log(f"    jina reader read {url}")
-                    return self._store(
-                        url,
-                        HttpResult(200, "text/markdown", "", jina.final_url or url, ""),
-                        md_page,
-                        "ok",
-                        reason + "+jina",
-                        topic,
-                    )
-                self.log(f"    jina reader failed for {url} ({jina.error or 'empty'}); plain fetch")
+                recovered = self._recover_js_page(url)
+                if recovered is not None:
+                    text, how = recovered
+                    self.log(f"    {how} read {url}")
+                    return self._store(url, HttpResult(200, "text/markdown", "", url, ""), _markdown_page(text), "ok", reason + "+" + how, topic)
+                self.log(f"    browser and jina failed for {url}; plain fetch")
             else:
-                # Unit tests inject a fake fetcher; do not call the live Jina service.
-                self.log(f"    jina reader skipped for test fetcher; plain fetch {url}")
+                # Unit tests inject a fake fetcher; do not open a browser or call Jina.
+                self.log(f"    js reader skipped for test fetcher; plain fetch {url}")
         result = HttpResult()
         for attempt in range(self.budgets.fetch_retries + 1):
             self._throttle(host)
@@ -704,6 +701,18 @@ class SourceRegistry:
                 break
             self._sleep(2.0 * (attempt + 1))
         return self._classify_and_store(url, result, reason, topic)
+
+    def _recover_js_page(self, url: str) -> tuple[str, str] | None:
+        """Local browser first. Jina only when Crawl4AI is missing or returns a thin page."""
+        from .web_fetch import crawl4ai_markdown
+
+        rendered = crawl4ai_markdown(url)
+        if rendered and len(rendered.strip()) >= 200:
+            return rendered.strip(), "crawl4ai"
+        jina = jina_get(url, timeout=max(20.0, self.budgets.fetch_timeout))
+        if jina.body and len(jina.body.strip()) >= 200 and not jina.error:
+            return jina.body.strip(), "jina"
+        return None
 
     def _fresh(self, rec: dict[str, Any]) -> bool:
         try:
@@ -726,24 +735,22 @@ class SourceRegistry:
             return self._store(url, res, page, "blocked", reason, topic)
         # A page that states one fact per row is short but still evidence. Only treat a page as
         # contentless when it produced no usable block at all; JSON-LD alone is enough to keep it.
-        if not text.strip():
+        if len(text.strip()) < 200:
             js = page["script_count"] >= 5 or re.search(
                 r"__NEXT_DATA__|id=\"(?:root|app|__nuxt)\"|ng-app", res.body[:200000]
             )
-            # Official resort sites are often SPA shells. Jina Reader returns Markdown prose.
+            # Static HTML already failed. Render locally, then Jina only if the browser is empty.
             if self.fetcher is http_get:
-                jina = jina_get(res.final_url or url, timeout=max(20.0, self.budgets.fetch_timeout))
-                if jina.body and len(jina.body.strip()) >= 200 and not jina.error:
-                    md_page = {
-                        "title": page.get("title") or "",
-                        "canonical_url": page.get("canonical_url") or "",
-                        "blocks": [jina.body.strip()],
-                        "text": jina.body.strip()[:60000],
-                        "links": page.get("links") or [],
-                        "script_count": page.get("script_count") or 0,
-                    }
-                    self.log(f"    jina reader recovered {url}")
-                    return self._store(url, res, md_page, "ok", reason + "+jina", topic)
+                recovered = self._recover_js_page(res.final_url or url)
+                if recovered is not None:
+                    body, how = recovered
+                    md_page = _markdown_page(body)
+                    md_page["title"] = page.get("title") or ""
+                    md_page["canonical_url"] = page.get("canonical_url") or ""
+                    md_page["links"] = page.get("links") or []
+                    md_page["script_count"] = page.get("script_count") or 0
+                    self.log(f"    {how} recovered {url}")
+                    return self._store(url, res, md_page, "ok", reason + "+" + how, topic)
             return self._store(url, res, page, "js_dependent" if js else "empty", reason, topic)
         return self._store(url, res, page, "ok", reason, topic)
 
