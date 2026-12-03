@@ -847,22 +847,71 @@ class BriefTests(unittest.TestCase):
         self.assertIn("Ikon", brief)
         self.assertNotIn("snippet_ids", brief)
 
-    def test_visitor_outline_puts_history_last(self) -> None:
-        from resort_copy.brief import blocks_for_beat, default_visitor_beats
+    def test_visitor_outline_orders_overview_history_access(self) -> None:
+        from resort_copy.brief import default_visitor_beats
+        from resort_copy.config import TIER_BEATS
 
         brief = (
             "[history]\nOpened in 1958 after Merrill and Smith built the hill.\n\n"
             "[who]\nPublic hill for families and intermediates.\n\n"
             "[access]\nThirty minutes from Rutland by road.\n\n"
+            "[lodging]\nThe Grand Hotel sits at Snowshed.\n\n"
             "[passes]\nThis resort is on the Ikon pass.\n"
         )
-        beats = default_visitor_beats(brief, 12)
-        self.assertEqual(beats[0].lower().split()[0], "who")
-        self.assertTrue(any("pass" in b.lower() for b in beats))
-        self.assertIn("started", beats[-1].lower())
-        self.assertLess(beats.index(next(b for b in beats if "pass" in b.lower())), len(beats) - 1)
-        ikon = blocks_for_beat(next(b for b in beats if "pass" in b.lower()), brief, [])
-        self.assertTrue(any("Ikon" in str(n.get("text")) for n in ikon))
+        beats = default_visitor_beats(brief, TIER_BEATS["medium"])
+        self.assertLessEqual(len(beats), TIER_BEATS["medium"])
+        self.assertTrue(beats[0].lower().startswith("overview"), beats)
+        self.assertTrue("history" in beats[1].lower() or "started" in beats[1].lower(), beats)
+        self.assertTrue(any("access" in b.lower() or "parking" in b.lower() for b in beats), beats)
+        # Ticket/pass prices are not a body beat.
+        self.assertFalse(any("ticket" in b.lower() or "mega-pass" in b.lower() for b in beats), beats)
+
+    def test_history_topic_notes_keep_history_section(self) -> None:
+        from resort_copy.brief import brief_sections, default_visitor_beats, page_brief
+        from resort_copy.config import TIER_BEATS
+        from resort_copy.validators import section_for_note
+
+        note = {
+            "topic": "history",
+            "text": "Opened in December 1984 with seven trails and three fixed-grip triple chairs.",
+        }
+        self.assertEqual(section_for_note(note), "history")
+        brief = page_brief([note, {"topic": "who", "text": "A public family hill near Scranton."}], name="Montage")
+        sections = brief_sections(brief)
+        self.assertTrue(sections.get("history"), sections)
+        beats = default_visitor_beats(brief, TIER_BEATS["medium"])
+        self.assertTrue(any("history" in b.lower() or "started" in b.lower() for b in beats), beats)
+
+    def test_beat_cap_matches_print_paragraph_budget(self) -> None:
+        from resort_copy.config import TIER_BEATS
+
+        # Beats cap to the print paragraph maximum (small 3, medium 7, large 14).
+        self.assertEqual(TIER_BEATS["small"], 3)
+        self.assertEqual(TIER_BEATS["medium"], 7)
+        self.assertEqual(TIER_BEATS["large"], 14)
+
+    def test_tickets_aside_and_second_person_critique(self) -> None:
+        from resort_copy.writing import attach_tickets_aside, tickets_passes_aside
+
+        notes = [
+            {"topic": "price", "text": "Day tickets start at $72 when bought early."},
+            {"topic": "pass", "text": "Multi-mountain pass affiliation: Ikon."},
+            {"topic": "access", "text": "Thirty minutes from downtown Salt Lake City."},
+        ]
+        aside = tickets_passes_aside(notes, {"pass_products": [{"value": "Ikon"}]}, as_of="Nov 30, 2026")
+        self.assertIn("Tickets and passes (as of Nov 30, 2026)", aside)
+        self.assertIn("$72", aside)
+        self.assertIn("Ikon", aside)
+        body = "Brighton sits up Big Cottonwood Canyon. You can drive from the airport in under an hour — if traffic is light."
+        critique = deterministic_critique(body, notes, name="Brighton Resort", tier="medium")
+        self.assertTrue(any("you" in f.lower() for f in critique["fixes"]), critique["fixes"])
+        self.assertTrue(any("dash" in f.lower() for f in critique["fixes"]), critique["fixes"])
+        final = attach_tickets_aside(
+            body, notes, {"pass_products": [{"value": "Ikon"}]}, as_of="Nov 30, 2026"
+        )
+        self.assertIn("Tickets and passes (as of Nov 30, 2026)", final)
+        self.assertIn("$72", final)
+        self.assertTrue(final.rstrip().endswith(aside.rstrip()))
 
 
 if __name__ == "__main__":

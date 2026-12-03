@@ -33,7 +33,34 @@ NO_FETCH_HOSTS = (
     "tripadvisor.", "facebook.com", "instagram.com", "youtube.com", "tiktok.com", "twitter.com",
     "x.com", "pinterest.", "linkedin.com", "mapquest.com", "mapcarta.com", "booking.com", "expedia.",
     "travelocity.", "hotels.com", "cozycozy.com", "allevents.in", "google.", "yelp.com", "reddit.com",
+    # SearXNG/Bing noise that is never a ski-resort source.
+    "colab.research.google", "coolconversion.com", "fonts.google", "play.google",
+    "accounts.google", "ogs.google", "support.google", "policies.google",
 )
+
+# Hosts that show up in search results but must never be fetched or ranked as evidence.
+SEARCH_JUNK_HOSTS = NO_FETCH_HOSTS + (
+    "bing.com", "duckduckgo.com", "yahoo.com", "search.yahoo", "startpage.com",
+    "microsoft.com", "office.com", "live.com", "msn.com", "apple.com", "amazon.com",
+    "ebay.com", "wikipedia.org/wiki/5",  # truncated digit pages from broken queries
+)
+
+
+def is_search_junk_url(url: str) -> bool:
+    """True for search-engine chrome, calculators, and other non-resort noise."""
+    host = host_of(url)
+    if not host:
+        return True
+    blob = host + "/"
+    if any(bad in blob for bad in SEARCH_JUNK_HOSTS):
+        return True
+    # Bare google properties already covered; catch odd CDNs that only host widgets.
+    path = urllib.parse.urlsplit(url).path.lower()
+    if host.endswith("google.com") or host.endswith("googleusercontent.com"):
+        return True
+    if re.search(r"/factorial|/what-is-the-factorial", path):
+        return True
+    return False
 
 # Directory and aggregator sites: never the official site, lowest source tier.
 DIRECTORY_HOSTS = (
@@ -44,7 +71,9 @@ DIRECTORY_HOSTS = (
 
 CHALLENGE_MARKERS = re.compile(
     r"verify you are (?:a )?human|are you a robot|captcha|access denied|attention required|"
-    r"checking your browser|enable javascript and cookies|request blocked",
+    r"checking your browser|enable javascript and cookies|request blocked|"
+    # Vail Resorts sites (stowe.com, mountsnow.com, ...) answer bots with HTTP 200 and this text.
+    r"the system cannot process your request|reference the following support id",
     re.IGNORECASE,
 )
 
@@ -427,12 +456,41 @@ def jina_get(url: str, timeout: float = 25.0) -> HttpResult:
         return HttpResult(None, "", "", target, f"jina {type(exc).__name__}: {exc}")
 
 
+class FallbackSearch:
+    """SearXNG first; DuckDuckGo for any query SearXNG answers with nothing.
+
+    A long batch gets every SearXNG engine suspended ("too many requests") for hours at a time,
+    and an instance in that state answers every query with zero rows while still being "available".
+    Without the fallback the whole structured research pass runs blind and finds no sources.
+    """
+
+    def __init__(self, primary: Callable[[str, int], list[dict[str, str]]], fallback: Callable[[str, int], list[dict[str, str]]]) -> None:
+        self.primary = primary
+        self.fallback = fallback
+        self.primary_empty = 0
+        self.fallback_used = 0
+
+    def __call__(self, query: str, max_results: int) -> list[dict[str, str]]:
+        rows = self.primary(query, max_results)
+        if rows:
+            return rows
+        self.primary_empty += 1
+        rows = self.fallback(query, max_results)
+        if rows:
+            self.fallback_used += 1
+            if self.fallback_used == 1:
+                print("  search: SearXNG returned nothing; using DuckDuckGo fallback", file=sys.stderr, flush=True)
+        return rows
+
+
 def default_search(*, searxng_url: str | None = None, use_ddg: bool = True) -> Callable[[str, int], list[dict[str, str]]]:
-    """Prefer SearXNG, then DuckDuckGo. Returns a no-op callable when neither works."""
+    """Prefer SearXNG, fall back to DuckDuckGo per query. Returns a no-op callable when neither works."""
     sx = SearxSearch(searxng_url)
+    ddg = DdgsSearch()
+    if sx.available and use_ddg and ddg.available:
+        return FallbackSearch(sx, ddg)
     if sx.available:
         return sx
-    ddg = DdgsSearch()
     if use_ddg and ddg.available:
         return ddg
     return lambda _q, _n: []
@@ -498,6 +556,12 @@ class SourceRegistry:
         self._next_result = len(self.search_results) + 1
         self._next_source = 1 + max((int(s[1:]) for s in self.sources if s[1:].isdigit()), default=0)
         for sid, rec in self.sources.items():
+            # A bot-wall page cached as "ok" before its marker was known stays a wall.
+            text = rec.get("text") or ""
+            if rec.get("fetch_status") == "ok" and len(text) < 1500 and CHALLENGE_MARKERS.search(text[:1500]):
+                rec["fetch_status"] = "blocked"
+                rec["text"] = ""
+                rec["links"] = []
             self._by_url[canonicalize(rec.get("url", ""))] = sid
             if rec.get("canonical_url"):
                 self._by_url[canonicalize(rec["canonical_url"])] = sid
@@ -508,7 +572,11 @@ class SourceRegistry:
         if not self.cache_path:
             return
         self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"entity_id": self.entity_id, "search_results": self.search_results, "sources": self.sources}
+        payload = {
+            "entity_id": self.entity_id,
+            "search_results": self.search_results,
+            "sources": {sid: rec for sid, rec in self.sources.items() if not rec.get("derived")},
+        }
         tmp = self.cache_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
         tmp.replace(self.cache_path)
@@ -521,7 +589,8 @@ class SourceRegistry:
         self.queries_run.append(query)
         out: list[dict[str, Any]] = []
         for rank, row in enumerate(rows, start=1):
-            if not row.get("url"):
+            url = row.get("url") or ""
+            if not url or is_search_junk_url(url):
                 continue
             rec = {
                 "result_id": f"R{self._next_result:04d}",
@@ -529,7 +598,7 @@ class SourceRegistry:
                 "topic": topic,
                 "round": round_index,
                 "rank": rank,
-                "url": row["url"],
+                "url": url,
                 "title": row.get("title", ""),
                 "snippet": row.get("snippet", ""),
                 "retrieved_at": now_iso(),
@@ -574,8 +643,13 @@ class SourceRegistry:
         topic: str = "",
         force: bool = False,
         allow_blocked: bool = False,
+        prefer_reader: bool = False,
     ) -> dict[str, Any] | None:
-        """Fetch one page into the registry. Returns the source record, or None when the budget or policy refuses."""
+        """Fetch one page into the registry. Returns the source record, or None when the budget or policy refuses.
+
+        `prefer_reader` goes straight to Jina Reader: for a page already known to be a JS shell,
+        the plain fetch would only repeat the header and cookie notice.
+        """
         known = self.known_url(url)
         if known and not force:
             rec = self.sources[known]
@@ -594,6 +668,33 @@ class SourceRegistry:
         self.fetches_used += 1
         if not self._robots_allows(url):
             return self._store(url, HttpResult(None, "", "", url, "disallowed by robots.txt"), None, "blocked", reason, topic)
+        if prefer_reader:
+            if self.fetcher is http_get:
+                jina = jina_get(url, timeout=max(20.0, self.budgets.fetch_timeout))
+                if jina.body and len(jina.body.strip()) >= 200 and not jina.error:
+                    body = jina.body.strip()
+                    title_match = re.match(r"\s*Title:\s*(.+)", body)
+                    md_page = {
+                        "title": title_match.group(1).strip() if title_match else "",
+                        "canonical_url": "",
+                        "blocks": [body],
+                        "text": body[:60000],
+                        "links": [],
+                        "script_count": 0,
+                    }
+                    self.log(f"    jina reader read {url}")
+                    return self._store(
+                        url,
+                        HttpResult(200, "text/markdown", "", jina.final_url or url, ""),
+                        md_page,
+                        "ok",
+                        reason + "+jina",
+                        topic,
+                    )
+                self.log(f"    jina reader failed for {url} ({jina.error or 'empty'}); plain fetch")
+            else:
+                # Unit tests inject a fake fetcher; do not call the live Jina service.
+                self.log(f"    jina reader skipped for test fetcher; plain fetch {url}")
         result = HttpResult()
         for attempt in range(self.budgets.fetch_retries + 1):
             self._throttle(host)
@@ -630,18 +731,19 @@ class SourceRegistry:
                 r"__NEXT_DATA__|id=\"(?:root|app|__nuxt)\"|ng-app", res.body[:200000]
             )
             # Official resort sites are often SPA shells. Jina Reader returns Markdown prose.
-            jina = jina_get(res.final_url or url, timeout=max(20.0, self.budgets.fetch_timeout))
-            if jina.body and len(jina.body.strip()) >= 200 and not jina.error:
-                md_page = {
-                    "title": page.get("title") or "",
-                    "canonical_url": page.get("canonical_url") or "",
-                    "blocks": [jina.body.strip()],
-                    "text": jina.body.strip()[:60000],
-                    "links": page.get("links") or [],
-                    "script_count": page.get("script_count") or 0,
-                }
-                self.log(f"    jina reader recovered {url}")
-                return self._store(url, res, md_page, "ok", reason + "+jina", topic)
+            if self.fetcher is http_get:
+                jina = jina_get(res.final_url or url, timeout=max(20.0, self.budgets.fetch_timeout))
+                if jina.body and len(jina.body.strip()) >= 200 and not jina.error:
+                    md_page = {
+                        "title": page.get("title") or "",
+                        "canonical_url": page.get("canonical_url") or "",
+                        "blocks": [jina.body.strip()],
+                        "text": jina.body.strip()[:60000],
+                        "links": page.get("links") or [],
+                        "script_count": page.get("script_count") or 0,
+                    }
+                    self.log(f"    jina reader recovered {url}")
+                    return self._store(url, res, md_page, "ok", reason + "+jina", topic)
             return self._store(url, res, page, "js_dependent" if js else "empty", reason, topic)
         return self._store(url, res, page, "ok", reason, topic)
 
@@ -685,6 +787,50 @@ class SourceRegistry:
             self.log(f"    {status}: {url} {res.error}".rstrip())
         elif duplicate_of:
             self.log(f"    duplicate content: {url} (same as {duplicate_of})")
+        return rec
+
+    def add_derived_source(
+        self,
+        *,
+        url: str,
+        title: str,
+        text: str,
+        reason: str,
+        topic: str,
+        source_type: str,
+        decision: str,
+        decision_reason: str,
+    ) -> dict[str, Any]:
+        """A source we hold as data rather than fetched now: a harvested operator roster row.
+
+        It gets a real source id so facts citing it pass the integrity gate, but it is never
+        keyed by URL (a later real fetch of that page must still happen) and never persisted
+        to the registry cache.
+        """
+        sid = f"S{self._next_source:04d}"
+        self._next_source += 1
+        rec = {
+            "source_id": sid,
+            "entity_id": self.entity_id,
+            "url": url,
+            "final_url": url,
+            "canonical_url": "",
+            "title": title,
+            "retrieval_timestamp": now_iso(),
+            "source_type": source_type,
+            "text": text,
+            "links": [],
+            "fetch_status": "ok",
+            "http_status": None,
+            "error": "",
+            "content_hash": "",
+            "duplicate_of": None,
+            "relevance": {"decision": decision, "reason": decision_reason},
+            "fetch_reason": reason,
+            "topic": topic,
+            "derived": True,
+        }
+        self.sources[sid] = rec
         return rec
 
     def get(self, source_id: str) -> dict[str, Any] | None:

@@ -107,6 +107,10 @@ def _page_rank(page: dict[str, Any]) -> tuple[int, int]:
 
 
 def _worth_mining(page: dict[str, Any]) -> bool:
+    # Publication snippets already carry a cleaned body; let them through even on hosts we
+    # otherwise refuse to fetch cold (TripAdvisor).
+    if page.get("source") == "publication" and page.get("body"):
+        return True
     url = str(page.get("url") or "").lower()
     return not any(host in url for host in _SKIP_MINE_HOSTS)
 
@@ -149,6 +153,7 @@ def top_up_notes(
     mined: set[str] | None = None,
     extra_windows: int = 0,
     extra_note_goal: int = 0,
+    max_windows: int | None = None,
 ) -> tuple[list[dict[str, Any]], int, list[dict[str, str]], int, set[str]]:
     """Grow the note pile until both the note-count floor and the plate characters are met.
 
@@ -176,6 +181,8 @@ def top_up_notes(
         return len(notes) >= note_floor and pantry() >= char_floor
 
     def window_budget() -> int:
+        if max_windows is not None:
+            return max_windows
         return TOPUP_MAX_WINDOWS_IF_SHORT + extra_windows
 
     def done() -> bool:
@@ -241,8 +248,9 @@ def top_up_notes(
             page_id = str(page.get("id") or "")
             mined.add(page_id)
             trimmed = _trim_page(page)
-            windows_read += len(split_page_windows(str(trimmed["body"]), limit=TOPUP_WINDOWS_PER_PAGE))
+            planned = len(split_page_windows(str(trimmed["body"]), limit=TOPUP_WINDOWS_PER_PAGE))
             started = time.time()
+            page_stats: dict[str, Any] = {}
             facts = read_page_facts(
                 trimmed,
                 resort_label=resort_label,
@@ -252,7 +260,11 @@ def top_up_notes(
                 num_ctx=num_ctx,
                 timeout=timeout,
                 already=notes,
+                stats=page_stats,
             )
+            # A page the model looped on is burned (stays in `mined`), but only the windows
+            # actually read count against the budget.
+            windows_read += int(page_stats.get("windows_read") or 0) if page_stats.get("aborted") else planned
             tagged = [
                 {"topic": fact.get("topic") or "other", "text": fact["text"], "snippet_ids": [page_id]}
                 for fact in facts

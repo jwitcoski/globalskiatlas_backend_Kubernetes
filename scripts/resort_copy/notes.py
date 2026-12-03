@@ -396,6 +396,9 @@ def search_notes(
     return notes, payload.get("key_points") if isinstance(payload.get("key_points"), dict) else {}
 
 
+# Ollama's "prediction aborted, token repeat limit reached": the model is looping on this text.
+_MODEL_ABORT = re.compile(r"repeat limit|prediction aborted", re.IGNORECASE)
+
 _NOT_STATED = re.compile(
     r"\bnot (?:stated|specified|listed|given|provided|available|found)\b|\bno (?:information|mention)\b|"
     r"\bmentioned\b|\bnothing useful\b|\bthe page\b|\bthis page\b",
@@ -534,7 +537,8 @@ def _fact_window_call(
     num_ctx: int,
     timeout: float,
     already_texts: list[str],
-) -> list[dict[str, Any]]:
+) -> list[dict[str, Any]] | None:
+    """Facts from one window. None means the model aborted on this page (token repeat loop)."""
     already_block = ""
     if already_texts:
         lines = "\n".join(f"- {item}" for item in already_texts[:40])
@@ -564,6 +568,8 @@ def _fact_window_call(
         "what the skiing feels like and who it suits, a day ticket price, ski or snowboard rentals, "
         "a village or base area, and which pass this resort is on. "
         "Copy names, years, distances, and prices exactly from PAGE. "
+        "Prefer the resort's own site for current prices and hours; use 3rd-party ski "
+        "publication pages for ownership, lift upgrades, pass networks, and season dates. "
         "Skip vertical, lift counts, trail counts, acreage, snowfall, and opening hours. "
         "Skip anything about a different ski area, and skip facts only about the town. "
         + already_block
@@ -583,6 +589,10 @@ def _fact_window_call(
         )
     except (RuntimeError, json.JSONDecodeError) as exc:
         print(f"    page facts failed for {page.get('url')}: {exc}", file=sys.stderr, flush=True)
+        if _MODEL_ABORT.search(str(exc)):
+            # The model looped on this page's text. The next window of the same page loops the
+            # same way; the remaining windows are a wasted minute each.
+            return None
         return []
     facts: list[dict[str, Any]] = []
     seen_prior = {item.lower() for item in already_texts}
@@ -609,13 +619,17 @@ def read_page_facts(
     num_ctx: int,
     timeout: float,
     already: list[dict[str, Any]] | None = None,
+    stats: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Walk the fetched page body in windows. Each window is one short fact call.
 
     Prefer ``body`` (full page) over ``text`` (search excerpt). num_ctx should match the
     search call so Ollama does not reload the model. When ``already`` is set, ask each
-    window for facts not yet taken.
+    window for facts not yet taken. ``stats`` (optional) receives ``windows_read`` and
+    ``aborted``: once the model loops on one window, the rest of the page is skipped.
     """
+    if stats is not None:
+        stats.update({"windows_read": 0, "aborted": False})
     text = str(page.get("body") or page.get("text") or "").strip()
     if len(text) < 200:
         return []
@@ -642,6 +656,18 @@ def read_page_facts(
             timeout=timeout,
             already_texts=known,
         )
+        if stats is not None:
+            stats["windows_read"] = index
+        if more is None:
+            if stats is not None:
+                stats["aborted"] = True
+            if index < len(windows):
+                print(
+                    f"    model aborted on {page.get('url')}; skipping {len(windows) - index} remaining window(s)",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            break
         added = 0
         for fact in more:
             key = fact["text"].lower()

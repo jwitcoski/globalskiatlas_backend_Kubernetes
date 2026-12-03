@@ -245,21 +245,22 @@ def page_brief(
     return "\n".join(lines).strip()
 
 
-# Visitor order for the outline. History is last so the page does not open with 1958.
-VISITOR_BEATS: tuple[tuple[str, str], ...] = (
-    ("who", "Who the hill is for, and whether it is public, a club, or independent"),
-    ("access", "How a visitor gets there from town, highway, or airport"),
-    ("terrain", "The mountain, linked hills, and what the skiing is like"),
-    ("school", "Ski school, lessons, and who they serve"),
-    ("prices", "What a day ticket costs, as a number from the brief"),
-    ("passes", "This hill's own season pass, plus any mega-pass from the operator list"),
-    ("town", "What is in town or on the access road after skiing"),
-    ("food", "Where people eat on the mountain or nearby"),
-    ("lodging", "Where to stay at the base or in town"),
-    ("season", "When it opens and closes, and snowmaking"),
-    ("scene", "The on-mountain scene: parks, night skiing, a signature run"),
-    ("history", "How and when the place started"),
+# Story arc for the outline: each beat is one paragraph.
+# Order: overview → history → terrain → night riding → access/parking → lodging.
+# Day-ticket prices and pass products are NOT prose beats; they go in a dated
+# "Tickets and passes" aside after the article (see writing.tickets_passes_aside).
+NARRATIVE_BEATS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("overview", "Overview: what kind of hill this is and who it suits", ("who",)),
+    ("history", "History: how and when the place started", ("history",)),
+    ("terrain", "Terrain: how the mountain skis, linked hills, parks, and lessons", ("terrain", "school")),
+    ("night_riding", "Night riding and lit terrain when the brief has it", ("scene",)),
+    ("access", "Access and parking: drive, bus, airport, reservations", ("access",)),
+    ("lodging", "Lodging, food, and the base after skiing", ("lodging", "food", "town")),
+    ("season", "When the season runs and snowmaking", ("season",)),
 )
+
+# Back-compat name used by older tests/imports.
+VISITOR_BEATS: tuple[tuple[str, str], ...] = tuple((key, line) for key, line, _sources in NARRATIVE_BEATS)
 
 
 def brief_sections(brief: str) -> dict[str, list[str]]:
@@ -278,27 +279,62 @@ def brief_sections(brief: str) -> dict[str, list[str]]:
 
 
 def default_visitor_beats(brief: str, beat_cap: int) -> list[str]:
-    """Deterministic outline: visitor order, only sections the brief actually has."""
+    """Deterministic narrative outline: story order, only beats the brief can fill."""
     sections = brief_sections(brief)
     beats: list[str] = []
-    for key, line in VISITOR_BEATS:
-        if sections.get(key):
+    for _key, line, sources in NARRATIVE_BEATS:
+        if any(sections.get(src) for src in sources):
             beats.append(line)
         if len(beats) >= beat_cap:
             break
     return beats[:beat_cap]
 
 
+_NIGHT_LINE = re.compile(
+    r"\bnight\b|\blit\b|lights?\b|after dark|under the lights|twilight",
+    re.IGNORECASE,
+)
+
+
+def _narrative_sources_for_beat(beat: str) -> tuple[str, tuple[str, ...]]:
+    beat_l = (beat or "").strip().lower()
+    for key, line, sources in NARRATIVE_BEATS:
+        if beat_l == key or beat_l == line.lower():
+            return key, sources
+        if key.replace("_", " ") in beat_l or key in beat_l.split():
+            return key, sources
+    fuzzy: tuple[tuple[str, tuple[str, ...]], ...] = (
+        ("overview", ("overview", "what kind of hill", "who it suit", "who thrives", "who the hill", "families")),
+        ("history", ("histor", "when the place started", "founded", "opened in", "how and when", "rope tow")),
+        ("terrain", ("terrain", "how the mountain", "linked hill", "day on snow", "park", "lesson")),
+        ("night_riding", ("night rid", "night ski", "lit trail", "after dark")),
+        ("access", ("access", "parking", "from town", "from the airport", "drive from", "shuttle", "bus")),
+        ("lodging", ("where to stay", "lodging", "hotel", "lodge", "condo", "where people eat", "cafeteria")),
+        ("season", ("season run", "opens and close", "snowmaking")),
+    )
+    for key, needles in fuzzy:
+        if any(n in beat_l for n in needles):
+            for cand_key, _line, sources in NARRATIVE_BEATS:
+                if cand_key == key:
+                    return key, sources
+    return "", ()
+
+
 def blocks_for_beat(beat: str, brief: str, notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Brief sentences (as notes) that belong under this outline beat."""
     sections = brief_sections(brief)
     beat_l = (beat or "").strip().lower()
-    matched_key = ""
-    for key, line in VISITOR_BEATS:
-        if beat_l == key or beat_l == line.lower() or key in beat_l:
-            matched_key = key
-            break
-    texts = list(sections.get(matched_key) or [])
+    matched_key, sources = _narrative_sources_for_beat(beat)
+    texts: list[str] = []
+    for src in sources:
+        texts.extend(sections.get(src) or [])
+    # Parks and daytime scene lines ride with terrain; night-only lines stay on night_riding.
+    if matched_key == "terrain":
+        for line in sections.get("scene") or []:
+            if not _NIGHT_LINE.search(line):
+                texts.append(line)
+    if matched_key == "night_riding":
+        texts = [line for line in texts if _NIGHT_LINE.search(line)]
     if not texts:
         words = [w for w in re.findall(r"[a-z0-9]+", beat_l) if len(w) >= 5]
         for key, items in sections.items():
@@ -310,7 +346,14 @@ def blocks_for_beat(beat: str, brief: str, notes: list[dict[str, Any]]) -> list[
             blob = str(note.get("text") or "").lower()
             if beat_l and any(part in blob for part in beat_l.split() if len(part) >= 5):
                 return [note]
-    return [{"topic": matched_key or "scene", "text": text} for text in texts]
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for text in texts:
+        if text in seen:
+            continue
+        seen.add(text)
+        out.append({"topic": matched_key or "scene", "text": text})
+    return out
 
 
 def writing_notes(notes: list[dict[str, Any]], key_points: dict[str, Any] | None = None) -> list[dict[str, Any]]:

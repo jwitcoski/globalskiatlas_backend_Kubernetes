@@ -40,6 +40,20 @@ _STYLE = (
     "Use only facts from NOTES. If a fact is missing, leave it out. "
     "Do not state superlatives or review-style praise as fact. "
     "Keep the extra clauses in NOTES. Do not compress a long note into one short sentence. "
+    "Write in third person atlas voice. Never address the reader as you or your. "
+    "Do not use em dashes or spaced hyphens as asides (no — and no phrase - like this - in the middle of a sentence). "
+    "Prefer commas, periods, or parentheses instead. "
+)
+
+_TICKETS_ASIDE_RULE = (
+    "Do not put advance or window day-ticket prices in the body paragraphs. "
+    "Those belong only in a short Tickets and passes note with an as-of date after the article. "
+    "A pass name may appear in the body when lodging discounts or lift access depend on it. "
+)
+
+_STORY_ORDER_RULE = (
+    "Body order: overview, history, terrain, night riding (if NOTES have it), "
+    "access and parking, then lodging and food. "
 )
 
 
@@ -51,6 +65,76 @@ _PREAMBLE_RE = re.compile(
     r")",
     re.IGNORECASE,
 )
+
+_PRICE_NOTE_TOPIC = frozenset({"price", "prices", "pass", "passes"})
+_PASS_PRODUCT_RE = re.compile(
+    r"\b(?:ikon|epic|indy|mountain collective|powder alliance|northeast value)\b",
+    re.IGNORECASE,
+)
+
+
+def tickets_passes_aside(
+    notes: list[dict[str, Any]],
+    key_points: dict[str, Any] | None = None,
+    *,
+    as_of: str | None = None,
+) -> str:
+    """Short dated note for day tickets and mega-pass products; kept out of body prose."""
+    from datetime import datetime, timezone
+
+    when = as_of or datetime.now(timezone.utc).strftime("%b %d, %Y")
+    bits: list[str] = []
+    seen: set[str] = set()
+    for note in notes:
+        topic = str(note.get("topic") or "").lower()
+        text = str(note.get("text") or "").strip()
+        if not text:
+            continue
+        if topic in _PRICE_NOTE_TOPIC or "$" in text or _PASS_PRODUCT_RE.search(text):
+            key = re.sub(r"\s+", " ", text.lower())[:160]
+            if key in seen:
+                continue
+            seen.add(key)
+            bits.append(text.rstrip("."))
+    if key_points:
+        for item in key_points.get("pass_products") or []:
+            if not isinstance(item, dict):
+                continue
+            value = str(item.get("value") or "").strip()
+            if value and value.lower() not in seen:
+                seen.add(value.lower())
+                bits.append(f"Multi-mountain pass: {value}")
+        season = key_points.get("season_pass")
+        if isinstance(season, dict):
+            text = str(season.get("value") or season.get("text") or "").strip()
+            if text and text.lower() not in seen:
+                bits.append(text.rstrip("."))
+    if not bits:
+        return ""
+    body = ". ".join(bits[:6])
+    if not body.endswith("."):
+        body += "."
+    return f"Tickets and passes (as of {when})\n{body}"
+
+
+def attach_tickets_aside(
+    prose: str,
+    notes: list[dict[str, Any]],
+    key_points: dict[str, Any] | None = None,
+    *,
+    as_of: str | None = None,
+) -> str:
+    """Append the tickets aside once; strip a model-written duplicate if present."""
+    aside = tickets_passes_aside(notes, key_points, as_of=as_of)
+    if not aside:
+        return (prose or "").rstrip()
+    body = re.sub(
+        r"\n*Tickets and passes\s*\(as of [^)]+\)\s*\n.*\Z",
+        "",
+        (prose or "").rstrip(),
+        flags=re.IGNORECASE | re.DOTALL,
+    ).rstrip()
+    return f"{body}\n\n{aside}"
 
 
 def outline_beats(
@@ -65,20 +149,21 @@ def outline_beats(
     brief: str | None = None,
 ) -> list[str]:
     system = (
-        "You are the outline pass. Plan the PAGE as a visitor reads it, not as a pile of topics. "
+        "You are the outline pass. Plan the PAGE as one short atlas article, "
+        "not as a checklist of topics. "
         "Output one JSON object and nothing else. "
-        '{"beats":["short beat, 15 words or fewer"]}. '
-        f"Use up to {beat_cap} beats. One beat is one paragraph. "
-        + (
-            "This blurb is a single paragraph, so few beats. "
-            if beat_cap <= 6
-            else "This is half a page or more. Use a separate beat for each paragraph. Do not collapse the page into one beat. "
-        )
-        + "Visitor order: who the hill is for and how they get there; the mountain and linked hills; "
-        "a ski day (school, ticket price, pass); after skiing (town, food); lodging; season; then history last. "
-        "Use only the brief. Do not add facts. Do not copy bracket headings like history or access as beats. "
-        "Write each beat as a reader job, e.g. 'How a visitor reaches the base from town'. "
-        "Skip a beat when the brief has nothing for it. "
+        '{"beats":["short beat, 18 words or fewer"]}. '
+        f"Use at most {beat_cap} beats; that is the print paragraph budget. "
+        "One beat is one paragraph. Never invent empty beats to fill the count. "
+        "Body order must be: overview of the hill and who it suits; history; terrain "
+        "(including parks and lessons); night riding only if the brief has night or lit terrain; "
+        "access and parking; lodging and food. "
+        "Do not create a beat for day-ticket prices or pass products; those go in a separate "
+        "Tickets and passes note after the article. "
+        "Each beat must hand off to the next so the page reads as one article. "
+        "Do not use bare topic labels like prices, lodging, or access as beats. "
+        "Write each beat as a story job, e.g. 'Overview of who the hill suits'. "
+        "Use only the brief. Do not add facts. Skip a beat when the brief has nothing for it. "
         "The page title is already the resort name. No headings like Historically or Overall."
     )
     material = brief.strip() if brief and brief.strip() else json.dumps(notes, ensure_ascii=False)
@@ -179,20 +264,23 @@ def write_draft(
     key = _tier_key(tier)
     length_rule = bedrock.layout_instruction(key) + " "
     system = (
-        "You are the writer. Follow OUTLINE order. Use only NOTES. "
-        "When notes include the opening year, a pass, private versus public, or the setting, use them. "
+        "You are the writer. Follow OUTLINE order: one paragraph per beat, in that order. Use only NOTES. "
+        "Write one continuous article. Each paragraph must hand off to the next so the page reads as one piece, "
+        "not as disconnected fact blocks. End a paragraph so the next beat can begin without a hard reset. "
+        + _STORY_ORDER_RULE
+        + _TICKETS_ASIDE_RULE
+        + "When notes include the opening year, public versus private, or the setting, use them. "
         "The town is already on the map, so do not write a sentence that only says where it is. "
-        "Prefer notes about who skied there, the club, where to stay, whether the scene is family events or nightlife, and one reviewer observation. "
-        "When NOTES include them, the paragraph must say who skis there, how to get there, who the hill is for, and what a day or a membership costs. "
-        "Keep the opening year. Quote a price as a number from NOTES, not as a cheapest-in-the-country ranking. "
-        "Cut a nearby golf club, banquet hall, or event-space detail before you cut the drive, the price, the year, or who it is for. "
+        "Prefer notes about who skied there, the club, where to stay, night riding, and the on-mountain scene. "
+        "Keep the opening year in the history paragraph. "
+        "Cut a nearby golf club, banquet hall, or event-space detail before you cut the drive, the year, or who it is for. "
         + length_rule
         + "Use the NOTES almost in full. Do not compress the page to a few hundred words when NOTES are longer. "
         + "Do not add years, prices, pass names, or places that are not in NOTES. "
         + "Do not recite vertical, trails, lifts, or acreage. "
         + "The resort name, the lifts, the trails, and the vertical drop are already printed on the page from the database. "
         + "Do not open with the resort name, the state, or the country. Do not repeat those database facts. "
-        + "Start with who the hill is for, how a person gets there, what a day costs, or what the place is like. "
+        + "Open with an overview of the hill and who it suits, then history, then keep moving through the outline. "
         + _STYLE
         + "One blank line between paragraphs. No title, no bullets, no markdown. "
         + _GROUNDING_RULE
@@ -318,11 +406,15 @@ def edit_draft(
         "If the draft is already inside the range, do not shorten it. "
         "Do not add any fact that is not already in NOTES or the draft. "
         "Delete unsupported claims and banned phrases. "
+        "Rewrite any you/your address into third person. "
+        "Replace em dashes and spaced hyphen asides with commas, periods, or parentheses. "
+        + _TICKETS_ASIDE_RULE
         + _GROUNDING_RULE
         + " Never invent facts to reach length. Keep NOTES detail instead of cutting it. "
         "The page title is already the resort name, and the fact block already lists lifts, trails, and vertical drop. "
         "If the draft opens with the resort name, the state, or the country, rewrite the opening. Do not repeat those mountain facts. "
         "Plain paragraphs only, one blank line between paragraphs. No title, no markdown. "
+        + _STYLE
         + bedrock._BANNED_TRAVEL_CLICHES_RULE
     )
     user = (
@@ -405,19 +497,34 @@ def write_from_outline(
     brief: str | None = None,
     name: str = "",
 ) -> str:
-    """One paragraph per outline beat, using the brief blocks that belong to that beat."""
+    """One paragraph per narrative outline beat, using the brief blocks that belong to that beat."""
     parts: list[str] = []
-    for beat in beats:
+    usable_beats = [b for b in beats if blocks_for_beat(b, brief or "", notes)]
+    for index, beat in enumerate(usable_beats):
         group = blocks_for_beat(beat, brief or "", notes)
         if not group:
             continue
         room = max(280, min(note_chars(group) + 100, 1400))
+        prev = parts[-1][-180:] if parts else ""
+        nxt = usable_beats[index + 1] if index + 1 < len(usable_beats) else ""
+        handoff = (
+            f"Previous paragraph ended: {prev!r}. Continue from that moment; do not restart the page. "
+            if prev
+            else "This is the opening paragraph. Begin the visit; do not dump a fact list. "
+        )
+        handoff += (
+            f"End so the next paragraph can cover: {nxt}. "
+            if nxt
+            else "This is the closing paragraph; leave one lasting detail, not a hard stop mid-visit. "
+        )
         system = (
-            "You are the writer. Write one paragraph for this OUTLINE beat. "
+            "You are the writer. Write one paragraph for this story beat in a continuous article. "
             f"The beat is: {beat}. "
             f"About {room} characters (stay between {max(180, room - 80)} and {room + 120}). "
-            "Use only the BLOCKS. If a price or pass is in the blocks, use that name or number. "
-            "Do not guess a ticket price. Do not name a pass that is not in the blocks. "
+            + handoff
+            + _TICKETS_ASIDE_RULE
+            + "Use only the BLOCKS. Do not guess a ticket price. "
+            "A pass name may appear only if the blocks tie it to lodging or access. "
             "Do not start with the resort name. Plain prose. No title, no markdown, no bullet list. "
             + _STYLE
             + _GROUNDING_RULE
@@ -458,10 +565,14 @@ def rewrite_draft(
     """Whole-page rewrite after the editor: one article in outline order."""
     goal = bedrock.copy_goal_for_tier(tier)
     system = (
-        "You rewrite the edited draft as one article a visitor would read. "
+        "You rewrite the edited draft as one atlas article. "
         "Follow OUTLINE order. One paragraph per beat, in that order. "
-        "Keep every fact that is already in the draft or NOTES. Do not add facts. "
-        "Join paragraphs so the page moves: arrive, ski, eat/town, stay, then history last. "
+        "Keep every non-price fact that is already in the draft or NOTES. Do not add facts. "
+        + _STORY_ORDER_RULE
+        + _TICKETS_ASIDE_RULE
+        + "Weave a through-line: each paragraph must hand off to the next. "
+        "Smooth hard resets between topic blocks; the page should feel like one article, not a fact sheet. "
+        "Strip second-person you/your. Strip em dashes and spaced hyphen asides. "
         "Do not open with the resort name. Do not paste outline headings. "
         f"{bedrock._measured_brief(bedrock.measure_copy(draft, tier), goal)} "
         f"{bedrock.layout_instruction(tier)} "

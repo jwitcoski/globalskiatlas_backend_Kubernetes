@@ -276,6 +276,7 @@ def section_for_note(note: dict[str, Any]) -> str:
     mapped = {
         "year_started": "history",
         "famous_people": "history",
+        "history": "history",
         "setting": "access",
         "access": "access",
         "price": "prices",
@@ -286,9 +287,19 @@ def section_for_note(note: dict[str, Any]) -> str:
         "review": "scene",
         "who": "who",
         "public_or_private": "who",
+        "school": "school",
+        "food": "food",
+        "season": "season",
+        "terrain": "terrain",
     }
     if topic in mapped:
         return mapped[topic]
+    if re.search(
+        r"\b(?:opened|founded|established|named after|rope tow|ownership)\b",
+        text,
+        re.IGNORECASE,
+    ):
+        return "history"
     if re.search(r"ski school|childcare|kids club|lesson", text, re.IGNORECASE):
         return "school"
     if re.search(
@@ -477,6 +488,23 @@ def deterministic_critique(
     fixes: list[str] = []
     if name and (draft or "").lstrip().lower().startswith(name.lower()):
         fixes.append("The page title is the resort name. Rewrite the opening so it does not start with that name.")
+    # Second-person and dash-aside tells are banned in atlas prose.
+    if re.search(r"\byou(?:'re|r)?\b", draft or "", re.IGNORECASE):
+        fixes.append("Rewrite second-person you/your into third-person atlas voice.")
+    if "\u2014" in (draft or "") or "\u2013" in (draft or "") or re.search(
+        r"\s-\s[^-].{0,80}?-\s", draft or ""
+    ):
+        fixes.append("Replace em dashes and spaced hyphen asides with commas, periods, or parentheses.")
+    body_for_price = re.sub(
+        r"Tickets and passes\s*\(as of [^)]+\).*\Z",
+        "",
+        draft or "",
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if re.search(r"\$\s?\d", body_for_price) and "Tickets and passes" not in (draft or ""):
+        fixes.append(
+            "Move day-ticket prices out of the body into a short Tickets and passes note with an as-of date."
+        )
     for item in contradictions:
         fixes.append(f"Fix contradiction using NOTES only: {item}")
     for claim in unsupported:

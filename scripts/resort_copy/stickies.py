@@ -305,6 +305,10 @@ def _answer_sticky(
         "then keep a vivid grounded detail from the same pages (range age, where lessons meet, "
         "a named lodge, a price with currency, ski-in ski-out, a pool — only if stated). "
         "Copy names, years, distances, and prices exactly. "
+        "Prefer the official resort website for current hours and ticket prices; use "
+        "3rd-party ski publications (Secondary Source) for ownership changes, lift upgrades, "
+        "pass networks, snowmaking history, and season opening/closing dates when the "
+        "official site is silent. "
         "Do not invent. Do not recite vertical, lift counts, trail counts, or acreage. "
         "If INDEXED_PAGES do not answer the question, return {\"found\":false,\"text\":\"\",\"snippet_ids\":[]}."
     )

@@ -17,6 +17,7 @@ from .config import (
     DEFAULT_HOST,
     DEFAULT_MODEL,
     DEFAULT_NUM_CTX,
+    DEFAULT_OPENROUTER_MODEL,
     TIER_CHOICES,
     _cell,
     output_path,
@@ -39,9 +40,10 @@ from .key_points import (
 )
 from .ollama_client import (
     list_models,
-    ollama_base_url,
     ollama_chat,
+    resolve_chat_base_url,
     unload_model,
+    uses_openrouter,
 )
 from .pipeline import (
     key_point_record,
@@ -277,8 +279,18 @@ def main() -> int:
         except Exception:
             pass
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--host", default=None, help=f"Ollama base URL (default {DEFAULT_HOST} or OLLAMA_HOST)")
-    ap.add_argument("--model", default=DEFAULT_MODEL, help=f"Ollama model tag (default {DEFAULT_MODEL})")
+    ap.add_argument("--host", default=None, help=f"Ollama or OpenRouter base URL (default {DEFAULT_HOST} or OLLAMA_HOST)")
+    ap.add_argument(
+        "--provider",
+        default=None,
+        choices=["ollama", "openrouter"],
+        help="LLM backend. Default: openrouter when --model looks like vendor/slug or LLM_PROVIDER=openrouter.",
+    )
+    ap.add_argument(
+        "--model",
+        default=None,
+        help=f"Model tag (default {DEFAULT_MODEL}, or {DEFAULT_OPENROUTER_MODEL} with --provider openrouter)",
+    )
     ap.add_argument("--search-model", default=None, help="Tag for search and outline. Defaults to --model.")
     ap.add_argument("--writer-model", default=None, help="Tag for the draft and the edit. Defaults to --model.")
     ap.add_argument(
@@ -291,8 +303,8 @@ def main() -> int:
         action="store_true",
         help="Run the model critic as well as the deterministic checker.",
     )
-    ap.add_argument("--num-ctx", type=int, default=DEFAULT_NUM_CTX, help="Context length; 4096 fits an 8B model on 8 GB")
-    ap.add_argument("--timeout", type=float, default=180.0, help="Seconds to wait for each Ollama call")
+    ap.add_argument("--num-ctx", type=int, default=DEFAULT_NUM_CTX, help="Context length for Ollama; ignored on OpenRouter")
+    ap.add_argument("--timeout", type=float, default=180.0, help="Seconds to wait for each LLM call")
     ap.add_argument("--snippet-limit", type=int, default=8, help="How many research snippets to send the fact agent")
     ap.add_argument("--list-models", action="store_true")
     ap.add_argument("--smoke", action="store_true", help="One short completion, then exit")
@@ -347,6 +359,15 @@ def main() -> int:
         help="Incremental single-resort JSON checkpoint (default output/ollama_resort_copy/<resort>.json)",
     )
     args = ap.parse_args()
+    if not args.model:
+        if uses_openrouter(base_url=args.host, provider=args.provider) or (
+            (os.environ.get("LLM_PROVIDER") or "").strip().lower() in {"openrouter", "or"}
+        ):
+            args.model = DEFAULT_OPENROUTER_MODEL
+        else:
+            args.model = DEFAULT_MODEL
+    provider = args.provider
+    base = resolve_chat_base_url(args.host, model=args.model, provider=provider)
 
     if args.dry_batch or args.batch or args.state or args.country:
         if not args.input:
@@ -378,9 +399,18 @@ def main() -> int:
         )
         out_path.parent.mkdir(parents=True, exist_ok=True)
         done = _finished_ids(out_path)
-        base = ollama_base_url(args.host)
         brave_key = (args.brave_api_key or os.environ.get("BRAVE_API_KEY") or "").strip() or None
         searx_url = (args.searxng_url or os.environ.get("SEARXNG_URL") or "").strip() or None
+        region_batch = bool(args.state or args.country)
+        if region_batch and not args.dry_batch:
+            from .publications import index_all
+
+            print(
+                f"region: indexing shared publication sites once for {args.state or args.country}",
+                file=sys.stderr,
+                flush=True,
+            )
+            index_all(log=lambda message: print(message, file=sys.stderr, flush=True))
         ok = 0
         failed = 0
         started = time.time()
@@ -399,21 +429,26 @@ def main() -> int:
             last_error: Exception | None = None
             for attempt in range(3):
                 try:
-                    snippets = bedrock.gather_research_snippets(
-                        name=name,
-                        state=state,
-                        country=country,
-                        brave_api_key=brave_key,
-                        use_ddg=not args.no_ddg,
-                        searxng_url=searx_url,
-                        parquet_row=row,
-                    )
-                    add_web_snippets(
-                        snippets,
-                        dossier_queries(name, state, country, tier),
-                        searxng_url=searx_url,
-                        use_ddg=not args.no_ddg,
-                    )
+                    if region_batch and not args.no_structured_research:
+                        # The resort's own site is read inside research. Shared sites were
+                        # indexed once above. Do not run a separate web search per resort.
+                        snippets = []
+                    else:
+                        snippets = bedrock.gather_research_snippets(
+                            name=name,
+                            state=state,
+                            country=country,
+                            brave_api_key=brave_key,
+                            use_ddg=not args.no_ddg,
+                            searxng_url=searx_url,
+                            parquet_row=row,
+                        )
+                        add_web_snippets(
+                            snippets,
+                            dossier_queries(name, state, country, tier),
+                            searxng_url=searx_url,
+                            use_ddg=not args.no_ddg,
+                        )
                     add_stay22_lodging_snippet(snippets, name=name, row=row)
                     result = run_passes(
                         resort_label=label,
@@ -520,12 +555,11 @@ def main() -> int:
         for tag in loaded:
             if tag and tag not in seen:
                 seen.add(tag)
-                unload_model(base, tag)
+                unload_model(base, tag, provider=provider)
         return 0 if failed == 0 else 1
 
-    base = ollama_base_url(args.host)
     if args.list_models:
-        for name in list_models(base):
+        for name in list_models(base, provider=provider):
             print(name)
         return 0
     if args.smoke:
@@ -538,6 +572,7 @@ def main() -> int:
             num_predict=16,
             num_ctx=args.num_ctx,
             timeout=args.timeout,
+            provider=provider,
         )
         print(text)
         return 0

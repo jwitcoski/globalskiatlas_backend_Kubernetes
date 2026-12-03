@@ -21,6 +21,7 @@ from .config import (
 )
 from .brief import (
     compact_key_points,
+    default_visitor_beats,
     inject_fact_notes,
     page_brief,
     usable_note_chars,
@@ -59,6 +60,7 @@ from .validators import (
 )
 from .writing import (
     _reader_fixes,
+    attach_tickets_aside,
     critique_for_draft,
     edit_draft,
     finish_prose,
@@ -90,6 +92,25 @@ def _gap_topics(notes: list[dict[str, Any]]) -> list[str]:
         if section not in have:
             gaps.append(section)
     return gaps
+
+
+# A pile this close to the write floor gets one more bounded, gap-targeted top-up before the
+# page is declared insufficient. The floors themselves do not move.
+NEAR_MISS_NOTES = 3
+NEAR_MISS_CHAR_RATIO = 0.85
+NEAR_MISS_WINDOWS = 12
+NEAR_MISS_NOTE_GOAL = 8
+
+
+def _near_miss(notes: list[dict[str, Any]], tier: str) -> bool:
+    """Short of the floor, but within NEAR_MISS_NOTES notes or ~15% of the character floor."""
+    n_have, n_need = len(notes), write_floor_for(tier)
+    c_have, c_need = usable_note_chars(notes), write_char_floor_for(tier)
+    if n_have >= n_need and c_have >= c_need:
+        return False
+    notes_close = n_have >= n_need - NEAR_MISS_NOTES
+    chars_close = c_have >= NEAR_MISS_CHAR_RATIO * c_need
+    return notes_close or chars_close
 
 
 def _write_blockers(notes: list[dict[str, Any]], tier: str) -> str | None:
@@ -285,6 +306,9 @@ def run_passes(
     sticky_seconds = 0.0
     topup_seconds = 0.0
     print_tier = _tier_key(tier)
+    # A region run already read the resort site and the shared sites. Do not
+    # start a second search just to pad the note pile.
+    region_read = False
     if structured_research:
         try:
             research_notes, research_points, research_snips, research_timing = _run_structured_research(
@@ -307,12 +331,40 @@ def run_passes(
             if isinstance(research_points, dict):
                 key_points.update({k: v for k, v in research_points.items() if v})
             _merge_snippets(snippets, research_snips)
+            region_read = True
         except Exception as exc:
             print(f"search: structured research failed ({exc}); falling back to sticky search", file=sys.stderr, flush=True)
             validation_errors.append({"topic": "structured_research", "reason": str(exc), "text": ""})
+    # Secondary pile: ski magazines / snow-news. Official pages stay primary for hours and
+    # prices; these fill ownership, lift, pass, and season-date gaps the resort site buries.
+    try:
+        from .publications import gather_publication_snippets
+
+        pub_started = time.time()
+        pub_snips = gather_publication_snippets(
+            name=name,
+            state=state,
+            country=country,
+            winter_sports_id=winter_sports_id,
+            log=lambda m: print(m, file=sys.stderr, flush=True),
+        )
+        if pub_snips:
+            _merge_snippets(snippets, pub_snips)
+            print(
+                f"search: publications → {len(pub_snips)} articles "
+                f"({round(time.time() - pub_started, 1)}s)",
+                file=sys.stderr,
+                flush=True,
+            )
+        stage_timings["publications"] = round(time.time() - pub_started, 2)
+        stage_timings["publication_articles"] = len(pub_snips)
+    except Exception as exc:
+        print(f"search: publications skipped ({exc})", file=sys.stderr, flush=True)
+        validation_errors.append({"topic": "publications", "reason": str(exc), "text": ""})
     if not bedrock.format_snippets_for_prompt(snippets) and not notes:
         raise RuntimeError("No research snippets.")
-    for search_tier in search_ladder_for(print_tier):
+    search_rounds = () if region_read else search_ladder_for(print_tier)
+    for search_tier in search_rounds:
         page_limit = TIER_PAGES.get(search_tier, 4)
         still_short = len(notes) < note_floor or note_chars(notes) < char_target
         if still_short:
@@ -380,7 +432,7 @@ def run_passes(
         validation_errors.extend(topup_errors)
         if len(notes) >= note_floor and note_chars(notes) >= char_target:
             break
-    if print_tier == "large" and (len(notes) < note_floor or note_chars(notes) < char_floor):
+    if not region_read and print_tier == "large" and (len(notes) < note_floor or note_chars(notes) < char_floor):
         print(
             f"search: large extra pass (+{LARGE_EXTRA_NOTES} notes / +{LARGE_EXTRA_WINDOWS} windows)",
             file=sys.stderr,
@@ -411,6 +463,41 @@ def run_passes(
         attempts += att
         windows_read += win
         validation_errors.extend(topup_errors)
+    if not region_read and _near_miss(notes, tier):
+        # One more bounded, gap-targeted pass: a pile one or two notes short of the floor
+        # should not fail the whole page when a few windows would close it.
+        print(
+            f"search: near miss ({len(notes)}/{write_floor_for(tier)} notes, "
+            f"{usable_note_chars(notes)}/{write_char_floor_for(tier)} chars); one more targeted top-up",
+            file=sys.stderr,
+            flush=True,
+        )
+        started = time.time()
+        notes, att, topup_errors, win, mined = top_up_notes(
+            notes,
+            snippets,
+            resort_label=resort_label,
+            name=name,
+            state=state,
+            country=country,
+            tier=print_tier,
+            base_url=base_url,
+            model=search_model,
+            num_ctx=search_ctx,
+            timeout=timeout,
+            page_limit=TIER_PAGES.get(print_tier, 4),
+            use_ddg=use_ddg,
+            gap_topics=_gap_topics,
+            checkpoint=checkpoint,
+            mined=mined,
+            extra_note_goal=NEAR_MISS_NOTE_GOAL,
+            max_windows=NEAR_MISS_WINDOWS,
+        )
+        topup_seconds += time.time() - started
+        attempts += att
+        windows_read += win
+        validation_errors.extend(topup_errors)
+        stage_timings["near_miss_top_up"] = round(time.time() - started, 2)
     stage_timings["sticky_search"] = round(sticky_seconds, 2)
     stage_timings["top_up"] = round(topup_seconds, 2)
     stage_timings["top_up_windows"] = windows_read
@@ -524,7 +611,8 @@ def run_passes(
         }
     print("outline: starting", file=sys.stderr, flush=True)
     goal = bedrock.copy_goal_for_tier(tier)
-    beat_cap = TIER_BEATS.get(_tier_key(tier), 5)
+    # Never ask for more beats than the print plate can hold.
+    beat_cap = min(TIER_BEATS.get(_tier_key(tier), 5), int(goal.paragraphs[1]))
     page_ctx = num_ctx
     if _tier_key(tier) == "large":
         # Twice the print size is about 16,000 characters of notes. 8192 tokens clips that pile.
@@ -532,16 +620,19 @@ def run_passes(
     elif _tier_key(tier) == "medium":
         page_ctx = max(num_ctx, 8192)
     started = time.time()
-    beats = outline_beats(
-        page_notes,
-        resort_label=resort_label,
-        beat_cap=beat_cap,
-        base_url=base_url,
-        model=search_model,
-        num_ctx=page_ctx,
-        timeout=timeout,
-        brief=brief,
-    )
+    # One outline shape per plate size. The same pattern is reused for every resort.
+    beats = default_visitor_beats(brief or "", beat_cap)
+    if not beats:
+        beats = outline_beats(
+            page_notes,
+            resort_label=resort_label,
+            beat_cap=beat_cap,
+            base_url=base_url,
+            model=search_model,
+            num_ctx=page_ctx,
+            timeout=timeout,
+            brief=brief,
+        )
     stage_timings["outline"] = round(time.time() - started, 2)
     if checkpoint is not None:
         checkpoint("outline_complete", {"outline": beats})
@@ -645,6 +736,8 @@ def run_passes(
         short_reason = None
     else:
         short_reason = short_reason or short_reason_for(final, page_notes, tier)
+    # Day tickets / pass products sit in a dated aside so body prose stays a story.
+    final = attach_tickets_aside(final, page_notes, key_points)
     leftover = unused_notes(final, page_notes)
     stage_timings["edit"] = round(time.time() - started, 2)
     if checkpoint is not None:

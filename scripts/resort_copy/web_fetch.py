@@ -170,6 +170,84 @@ def _fetch_archived(url: str, timeout: float = 25.0) -> str | None:
     return html
 
 
+def _blocks_from_text(text: str) -> list[str]:
+    """Paragraphs from an extractor (trafilatura or Crawl4AI markdown)."""
+    seen: set[str] = set()
+    blocks: list[str] = []
+    for block in re.split(r"\n+", text or ""):
+        block = re.sub(r"\s+", " ", block).strip()
+        if len(block) < 60 or len(block.split()) < 8 or _BOILERPLATE.search(block):
+            continue
+        key = block.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        blocks.append(block)
+    return blocks
+
+
+def _extract_blocks(html: str) -> list[str]:
+    """trafilatura first. The built-in HTML reader covers pages it skips."""
+    text = ""
+    try:
+        import trafilatura
+
+        text = trafilatura.extract(
+            html,
+            include_comments=False,
+            include_tables=True,
+            favor_recall=True,
+        ) or ""
+    except Exception:
+        text = ""
+    blocks = _blocks_from_text(text) if text else []
+    if sum(len(block) for block in blocks) >= 200:
+        return blocks
+    fallback = _page_blocks(html)
+    if sum(len(block) for block in fallback) > sum(len(block) for block in blocks):
+        return fallback
+    return blocks
+
+
+def _crawl4ai_markdown(url: str) -> str | None:
+    """One browser fetch. Used only when the HTML extract is too thin to use."""
+    try:
+        import asyncio
+
+        from crawl4ai import AsyncWebCrawler
+    except Exception:
+        return None
+
+    async def _run() -> str | None:
+        async with AsyncWebCrawler() as crawler:
+            result = await crawler.arun(url=url)
+        md = getattr(result, "markdown", None)
+        if md is None:
+            return None
+        raw = getattr(md, "raw_markdown", None)
+        return raw if isinstance(raw, str) and raw.strip() else str(md)
+
+    try:
+        return asyncio.run(_run())
+    except Exception:
+        return None
+
+
+def _read_page(html: str | None, url: str, *, name: str, about: bool) -> tuple[str, str]:
+    blocks = _extract_blocks(html) if html else []
+    excerpt = _page_excerpt(blocks, name=name, about_resort=about, chars=PAGE_EXCERPT_CHARS) if blocks else ""
+    body = _page_body(blocks, name=name, about_resort=about) if blocks else ""
+    if len(excerpt) >= 200 or len(body) >= 200:
+        return excerpt, body
+    markdown = _crawl4ai_markdown(url)
+    if not markdown:
+        return excerpt, body
+    blocks = _blocks_from_text(markdown)
+    excerpt = _page_excerpt(blocks, name=name, about_resort=about, chars=PAGE_EXCERPT_CHARS)
+    body = _page_body(blocks, name=name, about_resort=about)
+    return excerpt, body
+
+
 def _page_blocks(html: str) -> list[str]:
     parser = _BlockText()
     try:
@@ -321,17 +399,11 @@ def fetch_resort_pages(snippets: list[dict[str, Any]], *, name: str, state: str 
     fetched = 0
     for snippet, html in zip(chosen, pages):
         snippet["fetched"] = False
-        if fetched >= remaining or not html:
+        if fetched >= remaining:
             continue
-        blocks = _page_blocks(html)
         about = _page_about_resort(snippet, name)
-        excerpt = _page_excerpt(
-            blocks,
-            name=name,
-            about_resort=about,
-            chars=PAGE_EXCERPT_CHARS,
-        )
-        body = _page_body(blocks, name=name, about_resort=about)
+        # Browser fallback only for a page we already decided is this resort.
+        excerpt, body = _read_page(html, str(snippet["url"]), name=name, about=about)
         if len(excerpt) < 200 and len(body) < 200:
             continue
         if len(excerpt) < 200:

@@ -36,8 +36,8 @@ python -m resort_copy.url_refs --sheet scripts/resort_copy/data/active_us_ski_ar
 # - data/china_ski_resorts.jsonl (Huaxue resort pages + SnowGuide CN + ski-ski-ski China.html)
 # - data/canada_ski_resorts.jsonl (ski-ski-ski Western/Eastern Canada province lists)
 ```
-2. **Outline**: order the notes into beats.
-3. **Write**: paragraphs from outline + notes.
+2. **Outline**: narrative beats capped to the print paragraph budget (overview → history → terrain → night riding → access/parking → lodging), not a topic checklist. Day-ticket prices are not outline beats.
+3. **Write**: one paragraph per beat, third person, no em-dash asides, through-line handoffs. Append a short `Tickets and passes (as of …)` note after the article.
 4. **Critique**: unsupported claims and clichés (no new facts).
 5. **Edit / extend**: apply fixes, fit the print layout, add notes-only material if short.
 
@@ -77,15 +77,19 @@ Imports only point down this list, so there are no cycles.
 - How many facts, pages, or beats per tier: `config.py`.
 - Which sites or words count as a resort source: `snippets.py`, `web_fetch.py`.
 
-## Running it on the AI boxes (3070 and homeserver)
+## Retired: LocalAI boxes (3070 and homeserver)
 
-Nothing here requires the laptop. Two boxes carry the same stack and run
-**independently**; neither talks to the other's Ollama or SearXNG.
+The Ollama / `run_state.sh` experiment is **ended**. Those hosts are GIS
+update workers that read the planet PBF on 9010. See [docs/WORKHORSES.md](../../docs/WORKHORSES.md).
 
-| Box | Address | Hostname |
-| --- | --- | --- |
-| OptiPlex 3070 | `192.168.68.59` | `3070` |
-| homeserver | `192.168.68.58` | `homeserver` |
+Essay generation on those hostnames is off unless you set `AI_BOX=1` on a
+machine that still has models.
+
+| Box | Address | Hostname | Role now |
+| --- | --- | --- | --- |
+| OptiPlex 3070 | `192.168.68.59` | `3070` | OSM worker |
+| homeserver | `192.168.68.58` | `homeserver` | OSM worker |
+| OptiPlex 9010 | `192.168.68.40` | | Planet + leader |
 
 Run the process *on* a box so checkpoints stay on that machine when the PC
 sleeps. Identical layout on both:

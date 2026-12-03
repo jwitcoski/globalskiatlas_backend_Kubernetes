@@ -8,7 +8,7 @@
       "note_cap": 28,
       "snippets": 16,
       "pages": 4,
-      "beats": 8,
+      "beats": 3,
       "search_retries": 4,
       "section_writing": false
     },
@@ -20,7 +20,7 @@
       "note_cap": 70,
       "snippets": 36,
       "pages": 8,
-      "beats": 16,
+      "beats": 7,
       "search_retries": 5,
       "section_writing": false
     },
@@ -32,7 +32,7 @@
       "note_cap": 140,
       "snippets": 48,
       "pages": 12,
-      "beats": 24,
+      "beats": 14,
       "search_retries": 6,
       "section_writing": false
     }

@@ -1,9 +1,10 @@
-"""Thin Ollama chat client and JSON-reply helpers."""
+"""Thin chat client for local Ollama and OpenRouter (OpenAI-compatible)."""
 from __future__ import annotations
 
 import http.client
 import json
 import os
+import ssl
 import sys
 import threading
 import time
@@ -16,6 +17,8 @@ from . import bedrock
 
 from .config import (
     DEFAULT_HOST,
+    DEFAULT_OPENROUTER_MODEL,
+    OPENROUTER_BASE_URL,
 )
 
 
@@ -26,22 +29,71 @@ def ollama_base_url(raw: str | None) -> str:
     return host
 
 
-def _post(url: str, data: bytes, timeout: float) -> tuple[int, str]:
+def openrouter_api_key() -> str:
+    return (os.environ.get("OPENROUTER_API_KEY") or "").strip()
+
+
+def uses_openrouter(*, base_url: str | None = None, model: str | None = None, provider: str | None = None) -> bool:
+    """True when this call should hit OpenRouter instead of local Ollama."""
+    forced = (provider or os.environ.get("LLM_PROVIDER") or "").strip().lower()
+    if forced in {"openrouter", "or"}:
+        return True
+    if forced in {"ollama", "local"}:
+        return False
+    url = (base_url or "").lower()
+    if "openrouter.ai" in url:
+        return True
+    tag = (model or "").strip()
+    # OpenRouter slugs look like "qwen/qwen3.6-35b-a3b"; Ollama tags are "llama3.1:8b".
+    if "/" in tag and ":" not in tag.split("/", 1)[0]:
+        return True
+    return False
+
+
+def resolve_chat_base_url(
+    raw_host: str | None,
+    *,
+    model: str | None = None,
+    provider: str | None = None,
+) -> str:
+    if uses_openrouter(base_url=raw_host, model=model, provider=provider):
+        host = (raw_host or "").strip().rstrip("/")
+        if host and "openrouter.ai" in host.lower():
+            return host
+        return OPENROUTER_BASE_URL
+    return ollama_base_url(raw_host)
+
+
+def _post(
+    url: str,
+    data: bytes,
+    timeout: float,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, str]:
     """POST with a deadline. Closing the socket unblocks a read the OS timeout missed."""
     parsed = urllib.parse.urlparse(url)
     holder: dict[str, http.client.HTTPConnection] = {}
     box: dict[str, Any] = {}
+    req_headers = {"Content-Type": "application/json"}
+    if headers:
+        req_headers.update(headers)
 
     def run() -> None:
-        conn = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=timeout)
+        if parsed.scheme == "https":
+            conn: http.client.HTTPConnection = http.client.HTTPSConnection(
+                parsed.hostname,
+                parsed.port or 443,
+                timeout=timeout,
+                context=ssl.create_default_context(),
+            )
+        else:
+            conn = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=timeout)
         holder["conn"] = conn
         try:
-            conn.request(
-                "POST",
-                parsed.path or "/",
-                body=data,
-                headers={"Content-Type": "application/json"},
-            )
+            path = parsed.path or "/"
+            if parsed.query:
+                path = f"{path}?{parsed.query}"
+            conn.request("POST", path, body=data, headers=req_headers)
             resp = conn.getresponse()
             raw = resp.read()
             box["status"] = resp.status
@@ -58,7 +110,7 @@ def _post(url: str, data: bytes, timeout: float) -> tuple[int, str]:
         conn = holder.get("conn")
         if conn is not None:
             conn.close()
-        raise TimeoutError(f"Ollama at {parsed.hostname} did not answer within {timeout:.0f}s")
+        raise TimeoutError(f"LLM at {parsed.hostname} did not answer within {timeout:.0f}s")
     if "error" in box:
         raise box["error"]
     return int(box.get("status") or 0), str(box.get("body") or "")
@@ -66,6 +118,8 @@ def _post(url: str, data: bytes, timeout: float) -> tuple[int, str]:
 
 def _wait_until_up(base_url: str, timeout: float) -> None:
     """Give a restarted Ollama a minute to answer /api/tags before the next prompt."""
+    if uses_openrouter(base_url=base_url):
+        return
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
@@ -80,7 +134,79 @@ def _num_predict(tier: str) -> int:
     return max(700, min(4096, bedrock.copy_goal_for_tier(tier).characters[1] // 2))
 
 
-def ollama_chat(
+def _openrouter_chat(
+    *,
+    base_url: str,
+    model: str,
+    system_text: str,
+    user_text: str,
+    temperature: float,
+    num_predict: int,
+    timeout: float,
+    json_format: bool = False,
+) -> str:
+    key = openrouter_api_key()
+    if not key:
+        raise RuntimeError(
+            "OPENROUTER_API_KEY is not set. "
+            "In PowerShell: $env:OPENROUTER_API_KEY = 'sk-or-v1-...'"
+        )
+    body: dict[str, Any] = {
+        "model": model or DEFAULT_OPENROUTER_MODEL,
+        "messages": [
+            {"role": "system", "content": system_text},
+            {"role": "user", "content": user_text},
+        ],
+        "temperature": temperature,
+        "max_tokens": max(16, int(num_predict)),
+        # Thinking tokens are billed as output and can empty the reply budget.
+        "reasoning": {"effort": "none"},
+    }
+    if json_format:
+        body["response_format"] = {"type": "json_object"}
+    data = json.dumps(body).encode("utf-8")
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "HTTP-Referer": "https://globalskiatlas.local",
+        "X-Title": "Global Ski Atlas resort_copy",
+    }
+    endpoint = base_url.rstrip("/") + "/chat/completions"
+    last_error: Exception | None = None
+    for attempt in range(3):
+        try:
+            status, raw_body = _post(endpoint, data, timeout, headers=headers)
+            if status >= 400:
+                raise RuntimeError(f"OpenRouter {status}: {raw_body[:500]}")
+            payload = json.loads(raw_body)
+            if payload.get("error"):
+                raise RuntimeError(f"OpenRouter error: {payload['error']}")
+            choices = payload.get("choices") or []
+            if not choices:
+                raise RuntimeError(f"OpenRouter returned no choices: {raw_body[:400]}")
+            message = choices[0].get("message") or {}
+            text = message.get("content") or ""
+            if isinstance(text, list):
+                text = "".join(
+                    part.get("text", "") if isinstance(part, dict) else str(part) for part in text
+                )
+            if not str(text).strip():
+                raise RuntimeError("OpenRouter returned an empty reply")
+            return str(text).strip()
+        except (TimeoutError, json.JSONDecodeError, OSError, RuntimeError) as e:
+            last_error = e
+            msg = str(e).lower()
+            if attempt == 2 or isinstance(e, TimeoutError) or "invalid api key" in msg:
+                break
+            print(
+                f"    openrouter failed ({e}); retry {attempt + 2}/3",
+                file=sys.stderr,
+                flush=True,
+            )
+            time.sleep(2 * (attempt + 1))
+    raise RuntimeError(f"OpenRouter call failed ({last_error}).") from last_error
+
+
+def _ollama_chat(
     *,
     base_url: str,
     model: str,
@@ -143,7 +269,62 @@ def ollama_chat(
     ) from last_error
 
 
-def list_models(base_url: str, timeout: float = 8.0) -> list[str]:
+def ollama_chat(
+    *,
+    base_url: str,
+    model: str,
+    system_text: str,
+    user_text: str,
+    temperature: float,
+    num_predict: int,
+    num_ctx: int,
+    timeout: float,
+    json_format: bool = False,
+    provider: str | None = None,
+) -> str:
+    if uses_openrouter(base_url=base_url, model=model, provider=provider):
+        return _openrouter_chat(
+            base_url=base_url,
+            model=model,
+            system_text=system_text,
+            user_text=user_text,
+            temperature=temperature,
+            num_predict=num_predict,
+            timeout=timeout,
+            json_format=json_format,
+        )
+    return _ollama_chat(
+        base_url=base_url,
+        model=model,
+        system_text=system_text,
+        user_text=user_text,
+        temperature=temperature,
+        num_predict=num_predict,
+        num_ctx=num_ctx,
+        timeout=timeout,
+        json_format=json_format,
+    )
+
+
+def list_models(base_url: str, timeout: float = 8.0, provider: str | None = None) -> list[str]:
+    if uses_openrouter(base_url=base_url, provider=provider):
+        key = openrouter_api_key()
+        if not key:
+            raise SystemExit("OPENROUTER_API_KEY is not set.")
+        req = urllib.request.Request(
+            base_url.rstrip("/") + "/models",
+            method="GET",
+            headers={"Authorization": f"Bearer {key}"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+        except urllib.error.URLError as e:
+            raise SystemExit(f"Cannot reach OpenRouter ({e.reason}).") from e
+        rows = payload.get("data") or payload.get("models") or []
+        names = [str(m.get("id") or m.get("name") or "") for m in rows]
+        return sorted(n for n in names if n)
+
     req = urllib.request.Request(base_url + "/api/tags", method="GET")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -184,6 +365,7 @@ def _chat_json(
     num_ctx: int,
     timeout: float,
     json_format: bool = True,
+    provider: str | None = None,
 ) -> dict[str, Any]:
     """Call the model in JSON mode, then one repair pass. Log the raw reply on failure."""
 
@@ -198,6 +380,7 @@ def _chat_json(
             num_ctx=num_ctx,
             timeout=timeout,
             json_format=json_format,
+            provider=provider,
         )
 
     raw = _once(system_text, user_text, temperature)
@@ -230,7 +413,9 @@ def _chat_json(
             ) from second_error
 
 
-def unload_model(base_url: str, model: str) -> None:
+def unload_model(base_url: str, model: str, provider: str | None = None) -> None:
+    if uses_openrouter(base_url=base_url, model=model, provider=provider):
+        return
     body = json.dumps({"model": model, "keep_alive": 0, "prompt": ""}).encode("utf-8")
     request = urllib.request.Request(
         base_url.rstrip("/") + "/api/generate",

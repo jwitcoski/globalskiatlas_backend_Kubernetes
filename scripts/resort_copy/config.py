@@ -10,13 +10,15 @@ from typing import Any
 from . import bedrock
 
 
-AI_BOX_HOSTNAMES: frozenset[str] = frozenset({"3070", "homeserver"})
+# 3070 and homeserver are GIS workhorses now (LocalAI experiment ended).
+# Keep the hostname list only so leftover checkpoints still resolve if AI_BOX=1.
+AI_BOX_HOSTNAMES: frozenset[str] = frozenset()
 
 
 def _on_ai_box() -> bool:
-    """True when this process runs on one of the AI boxes (3070 or homeserver).
+    """True only when AI_BOX=1. Hostnames 3070/homeserver are no longer AI boxes.
 
-    `AI_BOX=1` forces it on any host; `AI_BOX=0` forces it off.
+    `AI_BOX=1` forces essay-box paths on any host; `AI_BOX=0` forces them off.
     """
     forced = (os.environ.get("AI_BOX") or "").strip()
     if forced in {"1", "0"}:
@@ -31,8 +33,7 @@ def _box_data_root() -> Path:
 def output_root() -> Path:
     """Where checkpoints and key points are written.
 
-    Defaults to the repo's `output/`. On an AI box (3070, homeserver), defaults to
-    `~/ski/output` so a laptop shutdown cannot take the data with it.
+    Defaults to the repo's `output/`. If `AI_BOX=1`, defaults to `~/ski/output`.
     `GLOBALS_SKI_OUTPUT` always wins. Relative paths stay relative to the
     working directory, as before.
     """
@@ -228,6 +229,12 @@ COLOR_TOPICS: tuple[str, ...] = (
 
 
 DEFAULT_HOST = "http://192.168.68.59:11434"
+
+
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+
+
+DEFAULT_OPENROUTER_MODEL = "qwen/qwen3.6-35b-a3b"
 
 
 KEY_POINTS_PATH = output_path("resort_key_points", "key_points.jsonl")

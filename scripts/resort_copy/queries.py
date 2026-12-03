@@ -1,6 +1,7 @@
 """Web-search query builders for each research pass."""
 from __future__ import annotations
 
+import sys
 from typing import Any
 
 from . import bedrock
@@ -262,7 +263,11 @@ def add_web_snippets(
         more = bedrock.fetch_searxng_snippets(
             queries, base_url=sx, max_per_query=2, max_total=cap
         )
-    elif use_ddg and bedrock.DDGS is not None:
+    # A SearXNG whose engines are all suspended answers with nothing; do not let the
+    # top-up run blind when DuckDuckGo is reachable.
+    if not more and use_ddg and bedrock.DDGS is not None:
+        if sx:
+            print("  search: SearXNG returned nothing; using DuckDuckGo fallback", file=sys.stderr, flush=True)
         more = bedrock.fetch_duckduckgo_snippets(queries, max_per_query=2, max_total=cap)
     if more:
         bedrock._append_unique_snippets(snippets, more)

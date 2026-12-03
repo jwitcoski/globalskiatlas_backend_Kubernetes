@@ -319,10 +319,38 @@ def _snippet_score(snippet: dict[str, Any], name: str) -> int:
         score -= 8
     if is_marketing(blob):
         score -= 6
-    if any(host in url for host in ("liftopia.", "tripadvisor.", "booking.com", "sknowed", "expedia.")):
+    is_publication = snippet.get("source") == "publication"
+    if not is_publication and any(
+        host in url for host in ("liftopia.", "tripadvisor.", "booking.com", "sknowed", "expedia.")
+    ):
         score -= 8
     if "wikipedia.org" in url:
         score += 8
+    # Curated ski magazines / TripAdvisor / forums: ownership, lifts, season gaps below official.
+    if is_publication or any(
+        host in url
+        for host in (
+            "saminfo.com",
+            "snowbrains.com",
+            "powder.com",
+            "skimag.com",
+            "firsttracksonline.com",
+            "onthesnow.com",
+            "fall-line.co.uk",
+            "liftblog.com",
+            "unofficialnetworks.com",
+            "newenglandskihistory.com",
+            "planetski.eu",
+            "inthesnow.com",
+            "welove2ski.com",
+            "skicanadamag.com",
+            "skiracing.com",
+            "tetongravity.com",
+            "tripadvisor.",
+            "newschoolers.com",
+        )
+    ):
+        score += 6
     if url.endswith(".gov") or ".gov/" in url or "tourism" in url:
         score += 3
     if any(needle in url for needle in _name_needles(name)):
