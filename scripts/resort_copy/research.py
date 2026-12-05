@@ -319,6 +319,7 @@ def run_research(
     winter_sports_id: str | None = None,
     searxng_url: str | None = None,
     use_ddg: bool = True,
+    region_seed_urls: list[str] | None = None,
 ) -> ResearchResult:
     events: list[str] = []
 
@@ -328,6 +329,9 @@ def run_research(
 
     entity_id = make_entity_id(name, state, country)
     cache_path = (cache_dir / entity_id / "registry.json") if cache_dir else None
+    # Region pantry already paid for most discovery. Keep a small gap budget per resort.
+    if budgets is None and region_seed_urls:
+        budgets = Budgets(max_queries=18, max_fetches=22, results_per_query=6, urls_per_query=2)
     kwargs: dict[str, Any] = {"entity_id": entity_id, "budgets": budgets, "fetcher": fetcher, "cache_path": cache_path, "log": emit}
     if sleep is not None:
         kwargs["sleep"] = sleep
@@ -362,6 +366,15 @@ def run_research(
     attraction_terms: dict[str, str] = {}
     if entity.official_domain:
         _fetch_navigation(entity, registry, attraction_terms, emit)
+    # Shared region pantry pages first — fill what we can before any per-resort search.
+    seeded = 0
+    for url in region_seed_urls or []:
+        if registry.fetches_left() <= 0:
+            break
+        if registry.fetch(url, reason="region_pantry", topic="region") is not None:
+            seeded += 1
+    if seeded:
+        emit(f"  region pantry: loaded {seeded} shared pages for {name}")
     _assess_all(entity, registry)
     # Plain numbers on the resort's own pages need no model call. Mine them before the LLM rounds
     # so those categories are closed cheaply, and again after discovery adds more official pages.
@@ -375,7 +388,10 @@ def run_research(
         pending = [t for t in TOPICS if not store.has(t.key)]
         if not pending:
             break
-        emit(f"research round {round_index + 1}: {len(pending)} categories open, {registry.queries_left()} queries left")
+        emit(
+            f"research gap round {round_index + 1}: {len(pending)} categories open "
+            f"({', '.join(t.key for t in pending[:8])}), {registry.queries_left()} queries left"
+        )
         fetched_new = _discover(entity, registry, search, pending, round_index, region, topic_queries)
         if not fetched_new:
             emit("  no new sources this round; stopping")

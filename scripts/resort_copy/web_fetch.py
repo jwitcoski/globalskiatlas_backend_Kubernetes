@@ -226,22 +226,78 @@ def crawl4ai_markdown(url: str) -> str | None:
 
 
 def _crawl4ai_markdown(url: str) -> str | None:
-    """One browser fetch. Used only when the HTML extract is too thin to use."""
+    """One browser fetch. Used only when the HTML extract is too thin to use.
+
+    On hard 403/429 from the page itself, return None immediately so the caller
+    can fall through to Jina instead of burning local Chromium retries.
+    """
     try:
         import asyncio
 
-        from crawl4ai import AsyncWebCrawler
+        from crawl4ai import AsyncWebCrawler, BrowserConfig, CrawlerRunConfig
     except Exception:
-        return None
+        try:
+            import asyncio
+
+            from crawl4ai import AsyncWebCrawler
+        except Exception:
+            return None
+        BrowserConfig = None  # type: ignore[misc, assignment]
+        CrawlerRunConfig = None  # type: ignore[misc, assignment]
 
     async def _run() -> str | None:
-        async with AsyncWebCrawler() as crawler:
-            result = await crawler.arun(url=url)
+        crawler_kwargs: dict[str, Any] = {}
+        run_kwargs: dict[str, Any] = {}
+        if BrowserConfig is not None:
+            try:
+                crawler_kwargs["config"] = BrowserConfig(
+                    headless=True,
+                    verbose=False,
+                    user_agent=_BROWSER_UA,
+                    enable_stealth=True,
+                )
+            except TypeError:
+                # Older Crawl4AI builds may not accept enable_stealth.
+                try:
+                    crawler_kwargs["config"] = BrowserConfig(
+                        headless=True,
+                        verbose=False,
+                        user_agent=_BROWSER_UA,
+                    )
+                except TypeError:
+                    crawler_kwargs = {}
+        if CrawlerRunConfig is not None:
+            try:
+                run_kwargs["config"] = CrawlerRunConfig(
+                    wait_until="domcontentloaded",
+                    page_timeout=25000,
+                )
+            except TypeError:
+                run_kwargs = {}
+        async with AsyncWebCrawler(**crawler_kwargs) as crawler:
+            result = await crawler.arun(url=url, **run_kwargs)
+        status = getattr(result, "status_code", None)
+        if status in (401, 403, 429):
+            return None
         md = getattr(result, "markdown", None)
         if md is None:
             return None
         raw = getattr(md, "raw_markdown", None)
-        return raw if isinstance(raw, str) and raw.strip() else str(md)
+        text = raw if isinstance(raw, str) and raw.strip() else (str(md) if md else "")
+        low = (text or "")[:1500].lower()
+        if any(
+            marker in low
+            for marker in (
+                "just a moment",
+                "attention required",
+                "cf-browser-verification",
+                "enable javascript and cookies",
+                "access denied",
+                "request blocked",
+            )
+        ) and len(text) < 2000:
+            return None
+        return text.strip() or None
 
     try:
         return asyncio.run(_run())

@@ -220,7 +220,7 @@ def _finished_ids(path: Path) -> set[str]:
         wid = item.get("winterSportsId")
         if not wid:
             continue
-        if item.get("ok") or item.get("status") in {"complete", "skipped"}:
+        if item.get("ok") or item.get("status") in {"complete", "thin_complete", "skipped"}:
             done.add(str(wid))
     return done
 
@@ -326,6 +326,16 @@ def main() -> int:
         help="Batch output, one JSON object per line (default output/ollama_resort_copy/test50.jsonl)",
     )
     ap.add_argument("--delay-seconds", type=float, default=1.0, help="Pause between resorts in a batch")
+    ap.add_argument(
+        "--skip-region-overview",
+        action="store_true",
+        help="After a --state batch, do not write the half-page regional overview.",
+    )
+    ap.add_argument(
+        "--region-overview-only",
+        action="store_true",
+        help="Write the regional overview from an existing --out-jsonl (needs --state). No per-resort run.",
+    )
     ap.add_argument("-i", "--input", type=Path, default=None)
     ap.add_argument("--name", type=str, default=None)
     ap.add_argument("--demo-massanutten", action="store_true")
@@ -369,6 +379,28 @@ def main() -> int:
     provider = args.provider
     base = resolve_chat_base_url(args.host, model=args.model, provider=provider)
 
+    if args.region_overview_only:
+        if not args.state or not args.out_jsonl:
+            raise SystemExit("--region-overview-only needs --state and --out-jsonl")
+        if not args.out_jsonl.is_file():
+            raise SystemExit(f"jsonl not found: {args.out_jsonl}")
+        from .region_overview import write_region_overview
+
+        searx_url = (args.searxng_url or os.environ.get("SEARXNG_URL") or "").strip() or None
+        result = write_region_overview(
+            state=args.state,
+            jsonl_path=args.out_jsonl,
+            base_url=base,
+            model=args.writer_model or args.model,
+            num_ctx=args.num_ctx,
+            timeout=args.timeout,
+            searxng_url=searx_url,
+            use_ddg=not args.no_ddg,
+            log=lambda message: print(message, file=sys.stderr, flush=True),
+        )
+        print(result.get("final") or "")
+        return 0 if result.get("ok") else 1
+
     if args.dry_batch or args.batch or args.state or args.country:
         if not args.input:
             raise SystemExit("--batch needs -i/--input parquet")
@@ -402,6 +434,9 @@ def main() -> int:
         brave_key = (args.brave_api_key or os.environ.get("BRAVE_API_KEY") or "").strip() or None
         searx_url = (args.searxng_url or os.environ.get("SEARXNG_URL") or "").strip() or None
         region_batch = bool(args.state or args.country)
+        region_pantry: dict[str, Any] | None = None
+        from .region_pantry import build_region_pantry, seed_urls_for_resort
+
         if region_batch and not args.dry_batch:
             from .publications import index_all
 
@@ -411,6 +446,13 @@ def main() -> int:
                 flush=True,
             )
             index_all(log=lambda message: print(message, file=sys.stderr, flush=True))
+            if args.state:
+                region_pantry = build_region_pantry(
+                    state=args.state,
+                    searxng_url=searx_url,
+                    use_ddg=not args.no_ddg,
+                    log=lambda message: print(message, file=sys.stderr, flush=True),
+                )
         ok = 0
         failed = 0
         started = time.time()
@@ -427,11 +469,17 @@ def main() -> int:
             print(f"[{index}/{len(chosen)}] {label} ({tier})", file=sys.stderr, flush=True)
             result: dict[str, Any] | None = None
             last_error: Exception | None = None
+            seed_urls = seed_urls_for_resort(region_pantry, name) if region_pantry else []
+            if seed_urls:
+                print(
+                    f"  region pantry seeds: {len(seed_urls)} pages for gap fill",
+                    file=sys.stderr,
+                    flush=True,
+                )
             for attempt in range(3):
                 try:
                     if region_batch and not args.no_structured_research:
-                        # The resort's own site is read inside research. Shared sites were
-                        # indexed once above. Do not run a separate web search per resort.
+                        # Region pantry + official site first. Gap search only for missing slots.
                         snippets = []
                     else:
                         snippets = bedrock.gather_research_snippets(
@@ -471,6 +519,7 @@ def main() -> int:
                         structured_research=not args.no_structured_research,
                         seed_official_url=_official_url_from_row(row, args.official_url),
                         searxng_url=searx_url,
+                        region_seed_urls=seed_urls or None,
                     )
                     break
                 except Exception as exc:
@@ -496,7 +545,7 @@ def main() -> int:
                 result["pageId"] = bedrock.wiki_page_id_from_row(row)
                 if result.get("final"):
                     result["contentMarkdown"] = bedrock.wiki_content_markdown_from_row(row, result["final"])
-                if result.get("status") == "complete":
+                if result.get("status") in {"complete", "thin_complete"}:
                     result["ok"] = True
                     ok += 1
                 else:
@@ -550,6 +599,31 @@ def main() -> int:
             f"done {ok} ok, {failed} failed, {time.time() - started:.0f}s -> {out_path}",
             file=sys.stderr,
         )
+        if args.state and not args.skip_region_overview and not args.search_only and not args.dry_batch:
+            try:
+                from .region_overview import write_region_overview
+
+                overview = write_region_overview(
+                    state=args.state,
+                    jsonl_path=out_path,
+                    base_url=base,
+                    model=args.writer_model or args.model,
+                    num_ctx=args.num_ctx,
+                    timeout=args.timeout,
+                    searxng_url=searx_url,
+                    use_ddg=not args.no_ddg,
+                    log=lambda message: print(message, file=sys.stderr, flush=True),
+                )
+                with out_path.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(overview, ensure_ascii=False) + "\n")
+                print(
+                    f"region overview appended ({overview.get('final_char_count')} chars)",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            except Exception as exc:
+                print(f"region overview failed: {exc}", file=sys.stderr, flush=True)
+                failed += 1
         loaded = [args.search_model or args.model, args.writer_model, args.critic_model]
         seen: set[str] = set()
         for tag in loaded:

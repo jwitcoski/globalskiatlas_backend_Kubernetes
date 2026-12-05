@@ -98,7 +98,7 @@ def _gap_topics(notes: list[dict[str, Any]]) -> list[str]:
 # page is declared insufficient. The floors themselves do not move.
 NEAR_MISS_NOTES = 3
 NEAR_MISS_CHAR_RATIO = 0.85
-NEAR_MISS_WINDOWS = 12
+NEAR_MISS_WINDOWS = 6
 NEAR_MISS_NOTE_GOAL = 8
 
 
@@ -196,6 +196,7 @@ def _run_structured_research(
     seed_official_url: str | None,
     winter_sports_id: str | None,
     checkpoint: CheckpointCallback | None,
+    region_seed_urls: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
     """Official-site-first harvest. Returns notes, key_points, snippets, timing blob."""
     from .research import make_llm, run_research
@@ -211,6 +212,7 @@ def _run_structured_research(
         winter_sports_id=winter_sports_id,
         searxng_url=searxng_url,
         use_ddg=use_ddg,
+        region_seed_urls=region_seed_urls,
     )
     notes = result.to_notes()
     key_points = result.to_key_points()
@@ -265,6 +267,7 @@ def run_passes(
     structured_research: bool = True,
     seed_official_url: str | None = None,
     searxng_url: str | None = None,
+    region_seed_urls: list[str] | None = None,
 ) -> dict[str, Any]:
     search_model = search_model or model
     writer_model = writer_model or model
@@ -306,9 +309,6 @@ def run_passes(
     sticky_seconds = 0.0
     topup_seconds = 0.0
     print_tier = _tier_key(tier)
-    # A region run already read the resort site and the shared sites. Do not
-    # start a second search just to pad the note pile.
-    region_read = False
     if structured_research:
         try:
             research_notes, research_points, research_snips, research_timing = _run_structured_research(
@@ -324,6 +324,7 @@ def run_passes(
                 seed_official_url=seed_official_url,
                 winter_sports_id=winter_sports_id,
                 checkpoint=checkpoint,
+                region_seed_urls=region_seed_urls,
             )
             stage_timings.update({k: v for k, v in research_timing.items() if isinstance(v, (int, float))})
             stage_timings["research_verified"] = research_timing.get("verified_count", 0)
@@ -331,7 +332,6 @@ def run_passes(
             if isinstance(research_points, dict):
                 key_points.update({k: v for k, v in research_points.items() if v})
             _merge_snippets(snippets, research_snips)
-            region_read = True
         except Exception as exc:
             print(f"search: structured research failed ({exc}); falling back to sticky search", file=sys.stderr, flush=True)
             validation_errors.append({"topic": "structured_research", "reason": str(exc), "text": ""})
@@ -363,13 +363,18 @@ def run_passes(
         validation_errors.append({"topic": "publications", "reason": str(exc), "text": ""})
     if not bedrock.format_snippets_for_prompt(snippets) and not notes:
         raise RuntimeError("No research snippets.")
-    search_rounds = () if region_read else search_ladder_for(print_tier)
-    for search_tier in search_rounds:
+    # Region pantry already paid for discovery. One ladder rung + lean stickies.
+    pantry_lean = bool(region_seed_urls)
+    ladder = (print_tier,) if pantry_lean else search_ladder_for(print_tier)
+    # The first pass reads the resort site and the shared sites. If that pile is
+    # still short of the plate, search for the missing pages.
+    for search_tier in ladder:
         page_limit = TIER_PAGES.get(search_tier, 4)
         still_short = len(notes) < note_floor or note_chars(notes) < char_target
         if still_short:
+            mode = "lean" if pantry_lean else "full"
             print(
-                f"search: sticky-question pass ({search_tier} intensity, print {print_tier})",
+                f"search: sticky-question pass ({search_tier} intensity, print {print_tier}, {mode})",
                 file=sys.stderr,
                 flush=True,
             )
@@ -390,6 +395,7 @@ def run_passes(
                 char_target=char_target,
                 checkpoint=checkpoint,
                 existing_notes=notes,
+                lean=pantry_lean,
             )
             sticky_seconds += time.time() - started
             snippets_dropped += dropped
@@ -406,6 +412,14 @@ def run_passes(
                 flush=True,
             )
         if len(notes) >= note_floor and note_chars(notes) >= char_target:
+            break
+        if pantry_lean:
+            # Pantry + research + lean sticky already paid for discovery; thin_write covers shortfalls.
+            print(
+                "search: top-up skipped (region pantry); writing from current pile",
+                file=sys.stderr,
+                flush=True,
+            )
             break
         started = time.time()
         notes, att, topup_errors, win, mined = top_up_notes(
@@ -432,7 +446,11 @@ def run_passes(
         validation_errors.extend(topup_errors)
         if len(notes) >= note_floor and note_chars(notes) >= char_target:
             break
-    if not region_read and print_tier == "large" and (len(notes) < note_floor or note_chars(notes) < char_floor):
+    if (
+        not pantry_lean
+        and print_tier == "large"
+        and (len(notes) < note_floor or note_chars(notes) < char_floor)
+    ):
         print(
             f"search: large extra pass (+{LARGE_EXTRA_NOTES} notes / +{LARGE_EXTRA_WINDOWS} windows)",
             file=sys.stderr,
@@ -463,7 +481,7 @@ def run_passes(
         attempts += att
         windows_read += win
         validation_errors.extend(topup_errors)
-    if not region_read and _near_miss(notes, tier):
+    if not pantry_lean and _near_miss(notes, tier):
         # One more bounded, gap-targeted pass: a pile one or two notes short of the floor
         # should not fail the whole page when a few windows would close it.
         print(
@@ -536,8 +554,10 @@ def run_passes(
         snippets=snippets,
         key_points=key_points,
     )
+    # Soft floor: still write from a thin pile. 1–3 writer calls beat an empty atlas row.
     blockers = _write_blockers(notes, tier)
-    if blockers:
+    thin_write = bool(blockers)
+    if thin_write and not page_notes and not notes:
         return {
             "resort_label": resort_label,
             "tier": _tier_key(tier),
@@ -574,6 +594,12 @@ def run_passes(
             "filters": filters,
             "snippets": _research_view(trimmed),
         }
+    if thin_write:
+        print(
+            f"write: thin pile ({blockers}); drafting anyway from {len(page_notes) or len(notes)} notes",
+            file=sys.stderr,
+            flush=True,
+        )
     if search_only:
         return {
             "resort_label": resort_label,
@@ -701,25 +727,31 @@ def run_passes(
     else:
         final = draft
     final = finish_prose(final, page_notes, name=name, country=country, state=state, tier=tier)
-    print("rewrite: starting", file=sys.stderr, flush=True)
-    started_rewrite = time.time()
-    rewritten = rewrite_draft(
-        final,
-        page_notes,
-        beats,
-        resort_label=resort_label,
-        tier=tier,
-        base_url=base_url,
-        model=writer_model,
-        num_ctx=page_ctx,
-        timeout=timeout,
-        brief=brief,
-    )
-    rewritten = finish_prose(rewritten, page_notes, name=name, country=country, state=state, tier=tier)
-    stage_timings["rewrite"] = round(time.time() - started_rewrite, 2)
-    if checkpoint is not None:
-        checkpoint("rewrite_complete", {"rewrite": rewritten})
-    final = rewritten
+    # Rewrite is a full extra model call. Skip unless the plate is still short/broken.
+    needs_rewrite = bool(critique.get("fixes")) or short_reason_for(final, page_notes, tier) is not None
+    if needs_rewrite:
+        print("rewrite: starting", file=sys.stderr, flush=True)
+        started_rewrite = time.time()
+        rewritten = rewrite_draft(
+            final,
+            page_notes,
+            beats,
+            resort_label=resort_label,
+            tier=tier,
+            base_url=base_url,
+            model=writer_model,
+            num_ctx=page_ctx,
+            timeout=timeout,
+            brief=brief,
+        )
+        rewritten = finish_prose(rewritten, page_notes, name=name, country=country, state=state, tier=tier)
+        stage_timings["rewrite"] = round(time.time() - started_rewrite, 2)
+        if checkpoint is not None:
+            checkpoint("rewrite_complete", {"rewrite": rewritten})
+    else:
+        print("rewrite: skipped (draft already meets plate)", file=sys.stderr, flush=True)
+        stage_timings["rewrite"] = 0.0
+        rewritten = final
     print("length: starting", file=sys.stderr, flush=True)
     final, short_reason, leftover = length_control_loop(
         final,
@@ -743,11 +775,14 @@ def run_passes(
     if checkpoint is not None:
         checkpoint("extend_complete", {"final": final, "short_reason": short_reason})
     measured = bedrock.measure_copy(final, tier)
+    if thin_write and not short_reason:
+        short_reason = f"thin_source: {blockers}"
     result = {
         "resort_label": resort_label,
         "tier": _tier_key(tier),
-        "status": "complete",
+        "status": "thin_complete" if thin_write else "complete",
         "ok": True,
+        "thin_write": thin_write,
         "layout_goal": {
             "paragraphs": list(goal.paragraphs),
             "lines": list(goal.lines),

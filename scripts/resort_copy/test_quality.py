@@ -332,6 +332,9 @@ class LengthAndCriticTests(unittest.TestCase):
         self.assertEqual(len(stickies_for_tier("medium")), 16)
         self.assertGreaterEqual(len(stickies_for_tier("large")), 16)
         self.assertEqual(stickies_for_tier("small")[0].id, "setting")
+        self.assertEqual(len(stickies_for_tier("small", lean=True)), 4)
+        self.assertEqual(len(stickies_for_tier("medium", lean=True)), 6)
+        self.assertEqual(len(stickies_for_tier("large", lean=True)), 8)
 
     def test_stay22_weekend_bookmarks_by_hemisphere(self) -> None:
         today = date(2026, 11, 19)
@@ -660,7 +663,7 @@ class TopUpTests(unittest.TestCase):
         self.assertTrue(all(ids in (["W1"], ["X1"]) for ids in mined.values()))
 
     def test_top_up_keeps_mining_when_short_of_the_floor(self) -> None:
-        """24 windows stay available until the pantry target, not only the write floor."""
+        """When short of the floor, top-up keeps mining up to the short-path window cap."""
         body = "Tahko ski resort. " * 80
         pile = [
             {

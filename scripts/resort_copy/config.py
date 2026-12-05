@@ -141,7 +141,8 @@ PAGE_FACTS_PER_PAGE = 10
 PAGE_FACT_WINDOW_CHARS = PAGE_EXCERPT_CHARS
 
 
-PAGE_FACT_MAX_WINDOWS = 12
+# Vermont free run: 12 windows/page mostly restated the same notes. Keep 3.
+PAGE_FACT_MAX_WINDOWS = 3
 
 
 # Soft cap so a huge marketing site cannot explode the fact loop.

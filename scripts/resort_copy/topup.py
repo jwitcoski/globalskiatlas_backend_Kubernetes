@@ -35,16 +35,16 @@ CheckpointCallback = Callable[[str, dict[str, Any]], None]
 
 
 # Pages read per top-up round, windows read per page.
-# Always 24 windows (plus extra) until the pantry target. A 12-window prefer-stop
-# used to fire as soon as the write floor was met — Killington stopped at 7458/16200.
+# Cap is tight: page-fact windows were the biggest free-tier LLM sink (Vermont ~50 calls/resort).
+# Region-pantry runs skip top-up entirely (see pipeline pantry_lean).
 TOPUP_PAGES_PER_ROUND = 4
 TOPUP_WINDOWS_PER_PAGE = 3
-TOPUP_MAX_WINDOWS = 24
-TOPUP_MAX_WINDOWS_IF_SHORT = 24
-# After large stickies + top-up, keep mining this many more windows if the plate is still short.
-LARGE_EXTRA_WINDOWS = 24
+TOPUP_MAX_WINDOWS = 6
+TOPUP_MAX_WINDOWS_IF_SHORT = 6
+# After large stickies + top-up, keep mining a few more windows if the plate is still short.
+LARGE_EXTRA_WINDOWS = 6
 # Large extra pass also stops once this many new notes land.
-LARGE_EXTRA_NOTES = 20
+LARGE_EXTRA_NOTES = 8
 
 _SKIP_MINE_HOSTS = ("stay22.com", "booking.com", "tripadvisor.", "expedia.")
 _FACT_HOSTS = (

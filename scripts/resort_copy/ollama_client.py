@@ -134,6 +134,48 @@ def _num_predict(tier: str) -> int:
     return max(700, min(4096, bedrock.copy_goal_for_tier(tier).characters[1] // 2))
 
 
+# Free OpenRouter models share a 20 req/min account cap. Stay under it.
+_OPENROUTER_CALL_TIMES: list[float] = []
+_OPENROUTER_RPM_LOCK = threading.Lock()
+
+
+def _openrouter_rpm_limit(model: str) -> int | None:
+    """Requests per minute to stay under. None means do not throttle."""
+    raw = (os.environ.get("OPENROUTER_RPM") or "").strip()
+    if raw:
+        return max(1, int(raw))
+    if ":free" in (model or "").lower():
+        return 18  # under the free-tier 20/min cap
+    return None
+
+
+def _wait_openrouter_slot(model: str) -> None:
+    """Block until this call fits inside the rolling 60s window."""
+    limit = _openrouter_rpm_limit(model)
+    if not limit:
+        return
+    with _OPENROUTER_RPM_LOCK:
+        now = time.time()
+        cutoff = now - 60.0
+        while _OPENROUTER_CALL_TIMES and _OPENROUTER_CALL_TIMES[0] < cutoff:
+            _OPENROUTER_CALL_TIMES.pop(0)
+        if len(_OPENROUTER_CALL_TIMES) >= limit:
+            sleep_for = 60.0 - (now - _OPENROUTER_CALL_TIMES[0]) + 0.05
+            if sleep_for > 0:
+                print(
+                    f"    openrouter throttle: waiting {sleep_for:.1f}s "
+                    f"({limit}/min for {model})",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                time.sleep(sleep_for)
+            now = time.time()
+            cutoff = now - 60.0
+            while _OPENROUTER_CALL_TIMES and _OPENROUTER_CALL_TIMES[0] < cutoff:
+                _OPENROUTER_CALL_TIMES.pop(0)
+        _OPENROUTER_CALL_TIMES.append(time.time())
+
+
 def _openrouter_chat(
     *,
     base_url: str,
@@ -174,6 +216,7 @@ def _openrouter_chat(
     last_error: Exception | None = None
     for attempt in range(3):
         try:
+            _wait_openrouter_slot(model)
             status, raw_body = _post(endpoint, data, timeout, headers=headers)
             if status >= 400:
                 raise RuntimeError(f"OpenRouter {status}: {raw_body[:500]}")
@@ -195,8 +238,31 @@ def _openrouter_chat(
         except (TimeoutError, json.JSONDecodeError, OSError, RuntimeError) as e:
             last_error = e
             msg = str(e).lower()
-            if attempt == 2 or isinstance(e, TimeoutError) or "invalid api key" in msg:
+            raw = str(e)
+            if attempt == 2 or isinstance(e, TimeoutError) or "invalid api key" in msg or "management key" in msg:
                 break
+            # Daily free-model cap never recovers mid-run. Retrying only burns the day and hours.
+            if "free-models-per-day" in msg or "free_tier_daily" in msg or (
+                "429" in msg and "remaining\": \"0\"" in raw.replace(" ", "")
+            ):
+                print(
+                    "    openrouter daily free cap hit; failing fast (retries never recover)",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                break
+            # Short RPM bumps: one quick wait only. Vermont log: rate-limit retries → 0 successes.
+            if "429" in msg or "rate-limited" in msg or "rate limit" in msg:
+                if attempt >= 1:
+                    break
+                wait = 20
+                print(
+                    f"    openrouter rate-limited; waiting {wait}s then one retry",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                time.sleep(wait)
+                continue
             print(
                 f"    openrouter failed ({e}); retry {attempt + 2}/3",
                 file=sys.stderr,

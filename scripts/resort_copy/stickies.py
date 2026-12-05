@@ -165,10 +165,14 @@ _STICKIES: tuple[Sticky, ...] = (
 
 
 _TIER_STICKY_COUNT = {"small": 10, "medium": 16, "large": 22}
+# When a region pantry already seeded research, sticky is diminishing returns.
+_TIER_STICKY_COUNT_LEAN = {"small": 4, "medium": 6, "large": 8}
 
 
-def stickies_for_tier(tier: str) -> list[Sticky]:
-    return list(_STICKIES[: _TIER_STICKY_COUNT.get(_tier_key(tier), 16)])
+def stickies_for_tier(tier: str, *, lean: bool = False) -> list[Sticky]:
+    table = _TIER_STICKY_COUNT_LEAN if lean else _TIER_STICKY_COUNT
+    default = 6 if lean else 16
+    return list(_STICKIES[: table.get(_tier_key(tier), default)])
 
 
 def _page_text(snippet: dict[str, Any]) -> str:
@@ -391,11 +395,12 @@ def run_sticky_search(
     char_target: int,
     checkpoint: CheckpointCallback | None = None,
     existing_notes: list[dict[str, Any]] | None = None,
+    lean: bool = False,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any], int]:
     """Walk stickies against a growing page pile. Returns trimmed, notes, key_points, dropped."""
     notes = list(existing_notes or [])
     have = {str(n.get("sticky") or "") for n in notes if n.get("sticky")}
-    stickies = [s for s in stickies_for_tier(tier) if s.id not in have]
+    stickies = [s for s in stickies_for_tier(tier, lean=lean) if s.id not in have]
     if not stickies:
         trimmed, dropped = _select_snippets(
             snippets, limit=max(8, page_limit), chars=650, name=name, state=state, country=country

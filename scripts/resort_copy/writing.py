@@ -678,21 +678,8 @@ def produce_draft(
             timeout=timeout,
             name=name,
         )
-    if beats:
-        text = write_from_outline(
-            notes,
-            beats,
-            resort_label=resort_label,
-            tier=tier,
-            base_url=base_url,
-            model=model,
-            num_ctx=num_ctx,
-            timeout=timeout,
-            brief=brief,
-            name=name,
-        )
-        if text.strip():
-            return text
+    # One writer call for the whole page. Per-beat write_from_outline burned up to
+    # ~14 OpenRouter calls on large plates for little quality gain.
     return write_draft(
         notes,
         beats,

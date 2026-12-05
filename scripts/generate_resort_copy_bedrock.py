@@ -57,6 +57,7 @@ from pathlib import Path
 from typing import Any
 
 _DEFAULT_HTTP_UA = "globalskiatlas_data/1.0 (resort-copy-script; https://github.com)"
+_SEARXNG_LAST_QUERY_AT = 0.0
 
 
 def _http_get_json(
@@ -656,6 +657,10 @@ def fetch_searxng_snippets(
     id_start: int = 1,
 ) -> list[dict[str, Any]]:
     """Web search snippets via a self-hosted SearXNG JSON API; ids X{id_start}, …"""
+    import random
+
+    global _SEARXNG_LAST_QUERY_AT
+
     out: list[dict[str, Any]] = []
     root = (base_url or "").strip().rstrip("/")
     if not root or not queries:
@@ -666,12 +671,20 @@ def fetch_searxng_snippets(
     for q in queries:
         if not q.strip() or n >= max_total:
             break
+        # Pace across the whole process so sequential one-query calls (pantry, gap rounds)
+        # still leave 1.5–3s between upstream hits.
+        if _SEARXNG_LAST_QUERY_AT > 0:
+            gap = random.uniform(1.5, 3.0) - (time.time() - _SEARXNG_LAST_QUERY_AT)
+            if gap > 0:
+                time.sleep(gap)
         params = urllib.parse.urlencode(
             {
                 "q": q.strip(),
                 "format": "json",
                 "language": "en",
                 "pageno": "1",
+                # Keep general web results; images/videos/news stay off this path.
+                "categories": "general",
             }
         )
         url = f"{root}/search?{params}"
@@ -679,7 +692,9 @@ def fetch_searxng_snippets(
             data = _http_get_json(url, timeout=30.0)
         except (urllib.error.HTTPError, urllib.error.URLError, json.JSONDecodeError, OSError) as exc:
             print(f"  searxng search failed ({q.strip()!r}): {exc}", file=sys.stderr, flush=True)
+            _SEARXNG_LAST_QUERY_AT = time.time()
             continue
+        _SEARXNG_LAST_QUERY_AT = time.time()
         rows = data.get("results") or []
         taken = 0
         for row in rows:

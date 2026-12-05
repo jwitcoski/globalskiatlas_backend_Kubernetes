@@ -28,14 +28,30 @@ USER_AGENT = (
     "(KHTML, like Gecko) Chrome/126.0 Safari/537.36 GlobalSkiAtlasResearch/1.0"
 )
 
-# Bot walls, login walls, maps, and booking engines. Not evidence and not worth a request.
+# Login walls / social / maps / OTAs — never worth a request, even via Jina.
 NO_FETCH_HOSTS = (
-    "tripadvisor.", "facebook.com", "instagram.com", "youtube.com", "tiktok.com", "twitter.com",
+    "facebook.com", "instagram.com", "youtube.com", "tiktok.com", "twitter.com",
     "x.com", "pinterest.", "linkedin.com", "mapquest.com", "mapcarta.com", "booking.com", "expedia.",
     "travelocity.", "hotels.com", "cozycozy.com", "allevents.in", "google.", "yelp.com", "reddit.com",
     # SearXNG/Bing noise that is never a ski-resort source.
     "colab.research.google", "coolconversion.com", "fonts.google", "play.google",
     "accounts.google", "ogs.google", "support.google", "policies.google",
+)
+
+# Plain GET often 403/429s these, but Jina Reader / Crawl4AI can still return usable text.
+# TripAdvisor lists and Snowpak guides belong here — not in NO_FETCH.
+READER_OK_HOSTS = (
+    "tripadvisor.",
+    "snowpak.com",
+    "wikipedia.org",
+    "wikimedia.org",
+    "epicpass.com",
+    "ikonpass.com",
+    "indyskipass.com",
+    "britannica.com",
+    "usnews.com",
+    "saminfo.com",
+    "onthesnow.",
 )
 
 # Hosts that show up in search results but must never be fetched or ranked as evidence.
@@ -447,17 +463,19 @@ def _markdown_page(body: str) -> dict[str, Any]:
 
 
 def jina_get(url: str, timeout: float = 25.0) -> HttpResult:
-    """Read a JS-heavy page through Jina Reader (Markdown). Free tier; use only as a fallback."""
+    """Read a page through Jina Reader (`r.jina.ai`) as Markdown. Fallback for bot walls."""
     target = url if url.startswith("http") else f"https://{url}"
     reader = f"https://r.jina.ai/{target}"
-    req = urllib.request.Request(
-        reader,
-        headers={
-            "User-Agent": USER_AGENT,
-            "Accept": "text/plain,text/markdown,*/*",
-            "X-Return-Format": "markdown",
-        },
-    )
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": "text/plain,text/markdown,*/*",
+        "X-Return-Format": "markdown",
+    }
+    # Optional key raises free RPM (20 → ~500). Set JINA_API_KEY in the env.
+    key = (os.environ.get("JINA_API_KEY") or "").strip()
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    req = urllib.request.Request(reader, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
             raw = resp.read(2_000_000)
@@ -467,6 +485,20 @@ def jina_get(url: str, timeout: float = 25.0) -> HttpResult:
         return HttpResult(exc.code, "", "", target, f"jina HTTP {exc.code}")
     except Exception as exc:
         return HttpResult(None, "", "", target, f"jina {type(exc).__name__}: {exc}")
+
+
+def host_allows_reader(url: str) -> bool:
+    """True when a blocked plain fetch is worth a Jina/Crawl4AI retry."""
+    host = host_of(url)
+    if not host:
+        return False
+    blob = host + "/"
+    if any(bad in blob for bad in NO_FETCH_HOSTS):
+        return False
+    if any(ok in blob for ok in READER_OK_HOSTS):
+        return True
+    # Default: try reader on bot-wall failures for normal resort/news hosts.
+    return True
 
 
 class FallbackSearch:
@@ -702,16 +734,22 @@ class SourceRegistry:
             self._sleep(2.0 * (attempt + 1))
         return self._classify_and_store(url, result, reason, topic)
 
-    def _recover_js_page(self, url: str) -> tuple[str, str] | None:
-        """Local browser first. Jina only when Crawl4AI is missing or returns a thin page."""
+    def _recover_js_page(self, url: str, *, prefer_jina: bool = False) -> tuple[str, str] | None:
+        """Recover readable text. Hard bot-walls go straight to Jina; thin JS pages try Crawl4AI first."""
         from .web_fetch import crawl4ai_markdown
 
-        rendered = crawl4ai_markdown(url)
-        if rendered and len(rendered.strip()) >= 200:
-            return rendered.strip(), "crawl4ai"
+        if not prefer_jina:
+            rendered = crawl4ai_markdown(url)
+            if rendered and len(rendered.strip()) >= 200:
+                return rendered.strip(), "crawl4ai"
         jina = jina_get(url, timeout=max(20.0, self.budgets.fetch_timeout))
         if jina.body and len(jina.body.strip()) >= 200 and not jina.error:
             return jina.body.strip(), "jina"
+        # Last chance: local browser if we skipped it for a presumed bot wall.
+        if prefer_jina:
+            rendered = crawl4ai_markdown(url)
+            if rendered and len(rendered.strip()) >= 200:
+                return rendered.strip(), "crawl4ai"
         return None
 
     def _fresh(self, rec: dict[str, Any]) -> bool:
@@ -722,16 +760,43 @@ class SourceRegistry:
         ttl = self.budgets.cache_ttl_days * 86400
         return age < (ttl if rec.get("fetch_status") == "ok" else min(ttl, 86400))
 
+    def _store_reader_recovery(
+        self, url: str, res: HttpResult, reason: str, topic: str, *, title: str = ""
+    ) -> dict[str, Any] | None:
+        """Jina first on 401/403/429; otherwise Crawl4AI then Jina. None if both fail."""
+        if self.fetcher is not http_get or not host_allows_reader(url):
+            return None
+        prefer_jina = res.status_code in (401, 403, 429)
+        recovered = self._recover_js_page(res.final_url or url, prefer_jina=prefer_jina)
+        if recovered is None:
+            return None
+        body, how = recovered
+        md_page = _markdown_page(body)
+        if title:
+            md_page["title"] = title
+        self.log(f"    {how} recovered {url}")
+        return self._store(url, res, md_page, "ok", reason + "+" + how, topic)
+
     def _classify_and_store(self, url: str, res: HttpResult, reason: str, topic: str) -> dict[str, Any]:
         if res.status_code in (401, 403, 429):
+            # Bot walls: try Jina/Crawl4AI before giving up (Wikipedia, Epic, Snowpak, TripAdvisor…).
+            got = self._store_reader_recovery(url, res, reason, topic)
+            if got is not None:
+                return got
             return self._store(url, res, None, "blocked", reason, topic)
         if res.status_code is None or res.status_code >= 400:
+            got = self._store_reader_recovery(url, res, reason, topic)
+            if got is not None:
+                return got
             return self._store(url, res, None, "failed", reason, topic)
         if res.content_type and "html" not in res.content_type.lower() and "xml" not in res.content_type.lower():
             return self._store(url, res, None, "non_html", reason, topic)
         page = parse_page(res.body, res.final_url or url)
         text = page["text"]
         if CHALLENGE_MARKERS.search(text[:1500]) and len(text) < 1500:
+            got = self._store_reader_recovery(url, res, reason, topic, title=page.get("title") or "")
+            if got is not None:
+                return got
             return self._store(url, res, page, "blocked", reason, topic)
         # A page that states one fact per row is short but still evidence. Only treat a page as
         # contentless when it produced no usable block at all; JSON-LD alone is enough to keep it.
@@ -739,18 +804,9 @@ class SourceRegistry:
             js = page["script_count"] >= 5 or re.search(
                 r"__NEXT_DATA__|id=\"(?:root|app|__nuxt)\"|ng-app", res.body[:200000]
             )
-            # Static HTML already failed. Render locally, then Jina only if the browser is empty.
-            if self.fetcher is http_get:
-                recovered = self._recover_js_page(res.final_url or url)
-                if recovered is not None:
-                    body, how = recovered
-                    md_page = _markdown_page(body)
-                    md_page["title"] = page.get("title") or ""
-                    md_page["canonical_url"] = page.get("canonical_url") or ""
-                    md_page["links"] = page.get("links") or []
-                    md_page["script_count"] = page.get("script_count") or 0
-                    self.log(f"    {how} recovered {url}")
-                    return self._store(url, res, md_page, "ok", reason + "+" + how, topic)
+            got = self._store_reader_recovery(url, res, reason, topic, title=page.get("title") or "")
+            if got is not None:
+                return got
             return self._store(url, res, page, "js_dependent" if js else "empty", reason, topic)
         return self._store(url, res, page, "ok", reason, topic)
 
