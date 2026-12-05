@@ -112,6 +112,23 @@ sleeps. Identical layout on both:
 | `GLOBALS_SKI_CACHE` | `~/ski/cache` on an AI box, else `cache` | Override fetch cache root. |
 | `BRAVE_API_KEY` | unset | Optional Brave Search API (still useful alongside SearXNG). |
 | `SEARXNG_URL` | unset | Local SearXNG base URL (on a box: `http://127.0.0.1:8888`). Prefer this over DuckDuckGo. |
+| `OPENROUTER_API_KEY` | unset | Required for `--provider openrouter`. Also loaded from `~/.config/ski/openrouter.env` if unset. Never commit this key. |
+| `JINA_API_KEY` | unset | Optional; raises Jina Reader RPM. Same env file as OpenRouter. |
+| `LLM_PROVIDER` | unset | Set to `openrouter` to default the chat backend without `--provider`. |
+
+### OpenRouter (cloud LLM, local search)
+
+Research stays on SearXNG/fetch/cache. Only the chat calls move to OpenRouter.
+
+```powershell
+# Preferred on the AI boxes: put keys in ~/.config/ski/openrouter.env
+# OPENROUTER_API_KEY=sk-or-v1-...
+# JINA_API_KEY=jina_...
+$env:OPENROUTER_API_KEY = "sk-or-v1-..."   # current shell only; do not paste into git
+python scripts/generate_resort_copy_ollama.py --provider openrouter --smoke
+```
+
+Default OpenRouter model is `qwen/qwen3.6-35b-a3b`. Reasoning is forced off so think-tokens do not eat the reply budget. Free-tier daily 429s fail fast (retries never recover).
 
 ### Keeping the two boxes apart
 

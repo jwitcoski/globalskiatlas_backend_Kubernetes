@@ -11,6 +11,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import Any
 
 from . import bedrock
@@ -21,6 +22,41 @@ from .config import (
     OPENROUTER_BASE_URL,
 )
 
+_SKI_ENV_LOADED = False
+
+
+def ensure_ski_env() -> None:
+    """Pull OPENROUTER_API_KEY / JINA_API_KEY from ~/.config/ski/openrouter.env if unset."""
+    global _SKI_ENV_LOADED
+    if _SKI_ENV_LOADED:
+        return
+    _SKI_ENV_LOADED = True
+    candidates = [
+        Path.home() / ".config" / "ski" / "openrouter.env",
+        Path("/home/lola/.config/ski/openrouter.env"),
+    ]
+    wanted = ("OPENROUTER_API_KEY", "JINA_API_KEY")
+    for path in candidates:
+        try:
+            if not path.is_file():
+                continue
+            for line in path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                name, value = line.split("=", 1)
+                name = name.strip()
+                if name not in wanted:
+                    continue
+                if (os.environ.get(name) or "").strip():
+                    continue
+                value = value.strip().strip("'").strip('"')
+                if value:
+                    os.environ[name] = value
+            break
+        except OSError:
+            continue
+
 
 def ollama_base_url(raw: str | None) -> str:
     host = (raw or os.environ.get("OLLAMA_HOST") or DEFAULT_HOST).strip().rstrip("/")
@@ -30,6 +66,7 @@ def ollama_base_url(raw: str | None) -> str:
 
 
 def openrouter_api_key() -> str:
+    ensure_ski_env()
     return (os.environ.get("OPENROUTER_API_KEY") or "").strip()
 
 

@@ -464,6 +464,12 @@ def _markdown_page(body: str) -> dict[str, Any]:
 
 def jina_get(url: str, timeout: float = 25.0) -> HttpResult:
     """Read a page through Jina Reader (`r.jina.ai`) as Markdown. Fallback for bot walls."""
+    try:
+        from .ollama_client import ensure_ski_env
+
+        ensure_ski_env()
+    except Exception:
+        pass
     target = url if url.startswith("http") else f"https://{url}"
     reader = f"https://r.jina.ai/{target}"
     headers = {
