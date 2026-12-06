@@ -1041,10 +1041,11 @@ def _pass_network_fact_snippet_grounded(
     fact: str, snippet_ids: list[Any], by_id: dict[str, str]
 ) -> bool:
     ids = [str(x).strip() for x in snippet_ids if str(x).strip()]
-    if not ids:
-        return False
-    combined = " ".join(by_id.get(i, "") for i in ids).lower()
     needles = _pass_brand_grounding_needles(fact)
+    if not ids:
+        # Non-pass notes may lack citations; pass-brand claims still need a source id.
+        return not needles
+    combined = " ".join(by_id.get(i, "") for i in ids).lower()
     if not needles:
         return True
     return all(n in combined for n in needles)

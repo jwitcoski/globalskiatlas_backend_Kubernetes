@@ -135,7 +135,11 @@ def _ground_notes(
     state: str | None,
     country: str | None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    pile, _ = _drop_pages_about_other_places(snippets, name, state, country=country)
+    # Keep research registry ids intact. Renumbering here remapped S0020→P1 and wiped
+    # every structured-research note after sticky (Jay Peak: 23 notes → 0).
+    pile, _ = _drop_pages_about_other_places(
+        snippets, name, state, country=country, renumber_ids=False
+    )
     notes = _keep_grounded(notes, pile, resort_name=name)
     notes, errors = sanitize_notes(notes, name=name, snippets=pile)
     return dedupe_notes(notes), errors
@@ -413,14 +417,20 @@ def run_passes(
             )
         if len(notes) >= note_floor and note_chars(notes) >= char_target:
             break
-        if pantry_lean:
-            # Pantry + research + lean sticky already paid for discovery; thin_write covers shortfalls.
+        if pantry_lean and len(notes) >= note_floor and note_chars(notes) >= char_floor:
+            # Only skip top-up when the pile can already feed a real page.
             print(
-                "search: top-up skipped (region pantry); writing from current pile",
+                "search: top-up skipped (region pantry); pile already write-ready",
                 file=sys.stderr,
                 flush=True,
             )
             break
+        if pantry_lean:
+            print(
+                "search: pantry lean but pile still thin; running top-up",
+                file=sys.stderr,
+                flush=True,
+            )
         started = time.time()
         notes, att, topup_errors, win, mined = top_up_notes(
             notes,

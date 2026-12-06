@@ -39,6 +39,7 @@ from .key_points import (
     upsert_key_points,
 )
 from .ollama_client import (
+    OpenRouterDailyCapError,
     list_models,
     ollama_chat,
     resolve_chat_base_url,
@@ -455,6 +456,7 @@ def main() -> int:
                 )
         ok = 0
         failed = 0
+        aborted_daily_cap = False
         started = time.time()
         for index, row in enumerate(chosen, start=1):
             wid = _cell(row, "winter_sports_id") or ""
@@ -521,12 +523,48 @@ def main() -> int:
                         searxng_url=searx_url,
                         region_seed_urls=seed_urls or None,
                     )
+                    last_error = None
+                    break
+                except OpenRouterDailyCapError as exc:
+                    last_error = exc
+                    print(
+                        f"    daily free cap hit; stopping Vermont batch early: {exc}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
                     break
                 except Exception as exc:
                     last_error = exc
                     print(f"    attempt {attempt + 1} failed: {exc}", file=sys.stderr, flush=True)
                     if attempt < 2:
                         time.sleep(2 ** attempt)
+            if isinstance(last_error, OpenRouterDailyCapError):
+                aborted_daily_cap = True
+                failed += 1
+                with out_path.open("a", encoding="utf-8") as handle:
+                    handle.write(
+                        json.dumps(
+                            {
+                                "ok": False,
+                                "status": "failed",
+                                "winterSportsId": wid,
+                                "resort_label": label,
+                                "tier": tier,
+                                "error": str(last_error),
+                                "validation_errors": [],
+                                "short_reason": "openrouter_daily_cap",
+                                "unused_notes": [],
+                            },
+                            ensure_ascii=False,
+                        )
+                        + "\n"
+                    )
+                print(
+                    f"aborted after daily free cap ({ok} ok, {failed} failed so far) -> {out_path}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                break
             if result is None:
                 result = {
                     "ok": False,
@@ -599,7 +637,13 @@ def main() -> int:
             f"done {ok} ok, {failed} failed, {time.time() - started:.0f}s -> {out_path}",
             file=sys.stderr,
         )
-        if args.state and not args.skip_region_overview and not args.search_only and not args.dry_batch:
+        if (
+            args.state
+            and not aborted_daily_cap
+            and not args.skip_region_overview
+            and not args.search_only
+            and not args.dry_batch
+        ):
             try:
                 from .region_overview import write_region_overview
 

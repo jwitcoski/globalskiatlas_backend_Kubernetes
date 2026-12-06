@@ -176,6 +176,10 @@ _OPENROUTER_CALL_TIMES: list[float] = []
 _OPENROUTER_RPM_LOCK = threading.Lock()
 
 
+class OpenRouterDailyCapError(RuntimeError):
+    """Free-tier daily call budget exhausted. Callers must stop the batch, not retry."""
+
+
 def _openrouter_rpm_limit(model: str) -> int | None:
     """Requests per minute to stay under. None means do not throttle."""
     raw = (os.environ.get("OPENROUTER_RPM") or "").strip()
@@ -278,16 +282,18 @@ def _openrouter_chat(
             raw = str(e)
             if attempt == 2 or isinstance(e, TimeoutError) or "invalid api key" in msg or "management key" in msg:
                 break
-            # Daily free-model cap never recovers mid-run. Retrying only burns the day and hours.
+            # Daily free-model cap never recovers mid-run. Stop the whole job, not just retries.
             if "free-models-per-day" in msg or "free_tier_daily" in msg or (
                 "429" in msg and "remaining\": \"0\"" in raw.replace(" ", "")
             ):
                 print(
-                    "    openrouter daily free cap hit; failing fast (retries never recover)",
+                    "    openrouter daily free cap hit; aborting batch (retries never recover)",
                     file=sys.stderr,
                     flush=True,
                 )
-                break
+                raise OpenRouterDailyCapError(
+                    f"OpenRouter daily free cap exhausted: {raw[:400]}"
+                ) from e
             # Short RPM bumps: one quick wait only. Vermont log: rate-limit retries → 0 successes.
             if "429" in msg or "rate-limited" in msg or "rate limit" in msg:
                 if attempt >= 1:
@@ -306,6 +312,8 @@ def _openrouter_chat(
                 flush=True,
             )
             time.sleep(2 * (attempt + 1))
+    if isinstance(last_error, OpenRouterDailyCapError):
+        raise last_error
     raise RuntimeError(f"OpenRouter call failed ({last_error}).") from last_error
 
 

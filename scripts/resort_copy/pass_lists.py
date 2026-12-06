@@ -338,6 +338,12 @@ def atlas_index(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if local and local != name:
             aliases.append(local)
         keys = {squash(core_name(alias)) for alias in aliases if squash(core_name(alias))}
+        # Epic lists "Okemo"; atlas is "Okemo Mountain". Index the leading name token.
+        for alias in aliases:
+            token = re.split(r"\s+", core_name(alias).strip())[0] if core_name(alias).strip() else ""
+            token_key = squash(token)
+            if token_key and len(token_key) >= 4 and token_key not in GENERIC_WORDS:
+                keys.add(token_key)
         indexed.append(
             {
                 "winter_sports_id": wid,
@@ -364,7 +370,8 @@ def _score_pair(listed: str, atlas: dict[str, Any]) -> float:
             shorter, longer = (listed_core, key) if len(listed_core) <= len(key) else (key, listed_core)
             if shorter in GENERIC_WORDS:
                 continue
-            if len(shorter) >= 6 and (longer.startswith(shorter) or longer.endswith(shorter)):
+            # "okemo" vs "okemomountain" — short destination-list names are common.
+            if len(shorter) >= 4 and (longer.startswith(shorter) or longer.endswith(shorter)):
                 best = max(best, 0.94)
         best = max(best, SequenceMatcher(None, listed_core, key).ratio())
     return best

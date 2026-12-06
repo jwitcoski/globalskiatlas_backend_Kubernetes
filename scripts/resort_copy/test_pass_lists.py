@@ -79,6 +79,44 @@ class PassListTests(unittest.TestCase):
         self.assertEqual(hit["winter_sports_id"], "1")
         self.assertEqual(rivals, [])
 
+    def test_okemo_matches_okemo_mountain(self) -> None:
+        # Epic destination lists say "Okemo"; atlas english_name is "Okemo Mountain".
+        atlas = [
+            {
+                "winter_sports_id": "1236284348",
+                "english_name": "Okemo Mountain",
+                "name": "Okemo Mountain",
+                "state": "Vermont",
+                "country": "United States of America",
+            },
+            {
+                "winter_sports_id": "9",
+                "english_name": "Mount Snow",
+                "name": "Mount Snow",
+                "state": "Vermont",
+                "country": "United States of America",
+            },
+        ]
+        indexed = atlas_index(atlas)
+        hit, score, rivals = match_listed("Okemo", indexed)
+        self.assertGreaterEqual(score, 0.86)
+        self.assertEqual(hit["winter_sports_id"], "1236284348")
+        self.assertEqual(rivals, [])
+        merged = merge_rosters(
+            [
+                {
+                    "pass_key": "epic",
+                    "pass_label": "Epic",
+                    "listed_name": "Okemo",
+                    "listed_url": "https://www.okemo.com/",
+                    "list_url": "https://www.epicpass.com/regions/us/rockies.aspx",
+                }
+            ],
+            atlas,
+        )
+        self.assertEqual(merged[0]["status"], "matched")
+        self.assertEqual(merged[0]["winter_sports_id"], "1236284348")
+
     def test_writes_chip_overlay(self) -> None:
         merged = [
             {

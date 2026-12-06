@@ -235,7 +235,9 @@ def top_up_notes(
             )
         # Only read pages that are about this resort; a page about another hill in
         # another country adds facts that the grounding step would reject anyway.
-        about_resort, _ = _drop_pages_about_other_places(snippets, name, state, country=country)
+        about_resort, _ = _drop_pages_about_other_places(
+            snippets, name, state, country=country, renumber_ids=False
+        )
         candidates = _unmined_pages(about_resort, mined)[:TOPUP_PAGES_PER_ROUND]
         if not candidates:
             print("  top-up: no unread pages left in the pile", file=sys.stderr, flush=True)

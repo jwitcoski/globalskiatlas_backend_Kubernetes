@@ -186,8 +186,29 @@ def inject_fact_notes(
 ) -> list[dict[str, Any]]:
     """Put typed table facts into the page pile so the writer can use them."""
     out = list(notes)
-    blob = " ".join(str(n.get("text") or "") for n in notes).lower()
-    passes = overlay_pass_labels(winter_sports_id) or resort_passes(key_points, notes)
+    roster_passes = overlay_pass_labels(winter_sports_id)
+    # Operator destination lists beat a stray Indy news hit (Okemo is Epic, not Indy).
+    if roster_passes:
+        allowed = {p.lower() for p in roster_passes}
+        cleaned: list[dict[str, Any]] = []
+        for note in out:
+            text = str(note.get("text") or "")
+            brands = {m.group(0).lower() for m in re.finditer(r"\b(?:indy|epic|ikon)\b", text, re.I)}
+            if brands and not (brands & allowed):
+                continue
+            cleaned.append(note)
+        out = cleaned
+        key_points["pass_affiliation"] = {
+            "value": ", ".join(roster_passes),
+            "snippet_ids": [],
+            "sources": ["pass_roster_overlay"],
+        }
+        key_points["pass_products"] = [
+            {"value": label, "snippet_ids": [], "sources": ["pass_roster_overlay"]}
+            for label in roster_passes
+        ]
+    blob = " ".join(str(n.get("text") or "") for n in out).lower()
+    passes = roster_passes or resort_passes(key_points, out)
     if passes and not re.search(r"\bikon\b|\bepic\b|\bindy\b|mountain collective", blob):
         ids: list[str] = []
         aff = key_points.get("pass_affiliation")

@@ -24,7 +24,11 @@ from resort_copy.config import (  # noqa: E402
 from resort_copy.writing import _stitch_unused_notes  # noqa: E402
 from resort_copy.ollama_client import _parse_json_loose  # noqa: E402
 from resort_copy.queries import large_area_queries, topic_queries  # noqa: E402
-from resort_copy.snippets import _drop_pages_about_other_places, _select_snippets  # noqa: E402
+from resort_copy.snippets import (  # noqa: E402
+    _drop_pages_about_other_places,
+    _keep_grounded,
+    _select_snippets,
+)
 from generate_resort_copy_bedrock import _chunk_article, _wiki_title_score  # noqa: E402
 from resort_copy.notes import (  # noqa: E402
     _salvage_bullets,
@@ -38,7 +42,7 @@ from resort_copy.stay22 import lodging_weekend, stay22_map_url, add_stay22_lodgi
 from resort_copy.stickies import stickies_for_tier  # noqa: E402
 from resort_copy import topup  # noqa: E402
 from resort_copy.topup import dedupe_notes, top_up_notes  # noqa: E402
-from resort_copy.pipeline import _write_blockers  # noqa: E402
+from resort_copy.pipeline import _ground_notes, _write_blockers  # noqa: E402
 from datetime import date  # noqa: E402
 from resort_copy.validators import (  # noqa: E402
     deterministic_critique,
@@ -176,6 +180,49 @@ class EntityTests(unittest.TestCase):
         self.assertEqual(dropped, 1)
         self.assertEqual(len(kept), 1)
         self.assertIn("Liechtenstein", kept[0]["text"])
+
+    def test_ground_notes_preserves_research_source_ids(self) -> None:
+        """Sticky grounding must not renumber S-ids or it wipes structured research notes."""
+        snippets = [
+            {
+                "id": "S0020",
+                "source": "official",
+                "title": "Jay Peak Resort",
+                "url": "https://jaypeakresort.com/skiing-riding",
+                "text": "Jay Peak Resort has 81 trails and Indy Pass access.",
+                "body": "Jay Peak Resort has 81 trails and Indy Pass access.",
+                "fetched": True,
+            },
+            {
+                "id": "S0099",
+                "source": "other",
+                "title": "AfriSki",
+                "url": "https://afriski.net/",
+                "text": "AfriSki in Lesotho.",
+                "body": "AfriSki in Lesotho.",
+                "fetched": True,
+            },
+        ]
+        notes = [
+            {
+                "topic": "terrain",
+                "text": "Trail count: 81",
+                "snippet_ids": ["S0020"],
+            }
+        ]
+        kept, dropped = _drop_pages_about_other_places(
+            snippets, "Jay Peak Resort", state="Vermont", country="United States of America",
+            renumber_ids=False,
+        )
+        self.assertEqual(kept[0]["id"], "S0020")
+        grounded = _keep_grounded(notes, kept, resort_name="Jay Peak Resort")
+        self.assertEqual(len(grounded), 1)
+        self.assertEqual(grounded[0]["snippet_ids"], ["S0020"])
+        out, _errors = _ground_notes(
+            notes, snippets, name="Jay Peak Resort", state="Vermont", country="United States of America"
+        )
+        self.assertEqual(len(out), 1)
+        self.assertIn("81", out[0]["text"])
 
     def test_foreign_sentence_removed_from_prose(self) -> None:
         notes = [{"topic": "access", "text": "Malbun is in Liechtenstein."}]

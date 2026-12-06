@@ -333,7 +333,13 @@ def _answer_sticky(
             timeout=timeout,
             json_format=True,
         )
-    except (RuntimeError, json.JSONDecodeError, TimeoutError) as exc:
+    except Exception as exc:
+        from .ollama_client import OpenRouterDailyCapError
+
+        if isinstance(exc, OpenRouterDailyCapError):
+            raise
+        if not isinstance(exc, (RuntimeError, json.JSONDecodeError, TimeoutError)):
+            raise
         print(f"    sticky {sticky.id} failed: {exc}", file=sys.stderr, flush=True)
         return None
     if not payload.get("found"):

@@ -362,6 +362,10 @@ def search_notes(
                 timeout=timeout,
             )
         except (RuntimeError, json.JSONDecodeError) as exc:
+            from .ollama_client import OpenRouterDailyCapError
+
+            if isinstance(exc, OpenRouterDailyCapError):
+                raise
             raw = getattr(exc, "raw", "")
             salvaged = _salvage_bullets(raw) if label.startswith("bullets") else []
             if salvaged:
@@ -588,6 +592,10 @@ def _fact_window_call(
             json_format=True,
         )
     except (RuntimeError, json.JSONDecodeError) as exc:
+        from .ollama_client import OpenRouterDailyCapError
+
+        if isinstance(exc, OpenRouterDailyCapError):
+            raise
         print(f"    page facts failed for {page.get('url')}: {exc}", file=sys.stderr, flush=True)
         if _MODEL_ABORT.search(str(exc)):
             # The model looped on this page's text. The next window of the same page loops the

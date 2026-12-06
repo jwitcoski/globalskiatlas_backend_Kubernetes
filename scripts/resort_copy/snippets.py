@@ -56,20 +56,27 @@ def _bullets_from_payload(payload: dict[str, Any]) -> list[dict[str, Any]]:
 def _keep_grounded(
     bullets: list[dict[str, Any]], snippets: list[dict[str, Any]], *, resort_name: str
 ) -> list[dict[str, Any]]:
-    known = {str(s.get("id")) for s in snippets}
+    known = {str(s.get("id")) for s in snippets if s.get("id") is not None}
     by_id = bedrock._snippet_text_by_id(snippets)
     kept: list[dict[str, Any]] = []
     for b in bullets:
-        ids = [i for i in b["snippet_ids"] if i in known]
-        if b["snippet_ids"] and not ids:
+        raw_ids = b.get("snippet_ids") or []
+        ids = [str(i) for i in raw_ids if str(i) in known]
+        # Research notes cite registry ids (S0001…). Never drop them just because a
+        # later pile pass renumbered prompt snippets to P1/P2.
+        if raw_ids and not ids:
             continue
-        if not bedrock._pass_network_fact_snippet_grounded(b["text"], ids, by_id):
+        if ids and not bedrock._pass_network_fact_snippet_grounded(b["text"], ids, by_id):
             continue
         cited = " ".join(by_id.get(i, "") for i in ids)
         names_a_pass = bool(bedrock._pass_brand_grounding_needles(b["text"])) or b.get("topic") == "pass"
-        if names_a_pass and not _mentions_resort(cited, resort_name):
+        if names_a_pass and cited and not _mentions_resort(cited, resort_name):
             continue
-        kept.append({"topic": b.get("topic") or "other", "text": b["text"], "snippet_ids": ids})
+        out = dict(b)
+        out["topic"] = b.get("topic") or "other"
+        out["text"] = b["text"]
+        out["snippet_ids"] = ids or [str(i) for i in raw_ids if str(i).strip()]
+        kept.append(out)
     return kept
 
 
@@ -244,17 +251,23 @@ def _drop_pages_about_other_places(
     state: str | None = None,
     country: str | None = None,
     aliases: list[str] | None = None,
+    *,
+    renumber_ids: bool = True,
 ) -> tuple[list[dict[str, Any]], int]:
     """Drop a snippet that does not name this resort or that sits in another country.
 
     A fetched page is held to the same test. That is what kept an AfriSki / Lesotho
     sentence off a Malbun page.
+
+    Set renumber_ids=False when the returned pile must still match note citation ids
+    (structured research S0001… keys). Renumbering for prompt packing is fine elsewhere.
     """
     kept: list[dict[str, Any]] = []
     dropped = 0
     names = [name, *(aliases or [])]
     for snippet in snippets:
-        blob = f"{snippet.get('title') or ''} {snippet.get('text') or ''}"
+        # Prefer full body when present — truncated title+text often omits the resort name.
+        blob = f"{snippet.get('title') or ''} {snippet.get('body') or snippet.get('text') or ''}"
         named = any(mentions_name(blob, candidate) for candidate in names if candidate)
         if not named or not _page_is_this_resort(blob, name, state) or country_conflict(blob, country, state):
             dropped += 1
@@ -263,7 +276,7 @@ def _drop_pages_about_other_places(
             dropped += 1
             continue
         kept.append(dict(snippet))
-    if kept:
+    if kept and renumber_ids:
         bedrock._renumber_snippet_ids(kept)
     return kept, dropped
 
