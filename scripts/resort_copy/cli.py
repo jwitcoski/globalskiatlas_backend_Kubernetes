@@ -69,6 +69,30 @@ def _resort_name(row: dict[str, Any]) -> str | None:
     return None
 
 
+def _coords_from_row(row: dict[str, Any] | None) -> tuple[float | None, float | None]:
+    """Atlas centroid when present; used by grounded geo sanity checks."""
+    if row is None:
+        return None, None
+    lat = lon = None
+    for lat_key in ("centroid_lat", "latitude", "lat"):
+        raw = _cell(row, lat_key)
+        if raw:
+            try:
+                lat = float(raw)
+                break
+            except ValueError:
+                pass
+    for lon_key in ("centroid_lon", "longitude", "lon", "lng"):
+        raw = _cell(row, lon_key)
+        if raw:
+            try:
+                lon = float(raw)
+                break
+            except ValueError:
+                pass
+    return lat, lon
+
+
 def _official_url_from_row(row: dict[str, Any] | None, explicit: str | None = None) -> str | None:
     """CLI --official-url wins; then parquet website; then sheet/pass URL reference index."""
     if explicit and str(explicit).strip():
@@ -500,6 +524,7 @@ def main() -> int:
                             use_ddg=not args.no_ddg,
                         )
                     add_stay22_lodging_snippet(snippets, name=name, row=row)
+                    lat, lon = _coords_from_row(row)
                     result = run_passes(
                         resort_label=label,
                         snippets=snippets,
@@ -522,6 +547,8 @@ def main() -> int:
                         seed_official_url=_official_url_from_row(row, args.official_url),
                         searxng_url=searx_url,
                         region_seed_urls=seed_urls or None,
+                        latitude=lat,
+                        longitude=lon,
                     )
                     last_error = None
                     break
@@ -771,6 +798,7 @@ def main() -> int:
             _write_json_checkpoint(out_json, checkpoint_data)
             return 0
 
+        lat, lon = _coords_from_row(row)
         result = run_passes(
             resort_label=label,
             snippets=snippets,
@@ -792,6 +820,8 @@ def main() -> int:
             structured_research=not args.no_structured_research,
             seed_official_url=_official_url_from_row(row, args.official_url),
             searxng_url=searx_url,
+            latitude=lat,
+            longitude=lon,
         )
     except Exception as exc:
         checkpoint_data["status"] = "failed"

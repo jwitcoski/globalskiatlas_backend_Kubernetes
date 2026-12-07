@@ -624,9 +624,12 @@ def apply_overlay(amenities: dict[str, Any], winter_sports_id: str, overlay: dic
         item = load_pass_index().get(str(winter_sports_id or "").strip())
     if not item:
         return
+    asserted = [key for key in PASS_COLUMNS if item.get(key) is True]
+    if not asserted:
+        return
+    # Roster truth wins: set listed passes true and clear conflicting mega-pass chips.
     for key in PASS_COLUMNS:
-        if item.get(key) is True:
-            amenities[key] = True
+        amenities[key] = True if key in asserted else False
 
 
 def _load_jsonl_supplement(path: Path, *, default_pass_key: str | None = None, default_pass_label: str | None = None) -> list[dict[str, str]]:

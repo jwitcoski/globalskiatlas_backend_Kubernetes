@@ -802,9 +802,28 @@ def critique_for_draft(
     num_ctx: int,
     timeout: float,
     use_llm: bool,
+    winter_sports_id: str | None = None,
+    latitude: float | None = None,
+    longitude: float | None = None,
 ) -> dict[str, Any]:
-    """Deterministic checks always run. The model critic is optional and cannot add free-form items."""
+    """Deterministic + grounded geo/pass checks. Optional model critics cannot invent facts."""
+    from .sanity import grounded_critique, ground_truth_card, outside_llm_critique
+
     det = deterministic_critique(draft, notes, name=name, country=country, state=state, tier=tier)
+    card = ground_truth_card(
+        name=name,
+        state=state,
+        country=country,
+        winter_sports_id=winter_sports_id,
+        latitude=latitude,
+        longitude=longitude,
+    )
+    grounded = grounded_critique(draft, card)
+    det["grounded"] = grounded
+    det["fixes"] = list(dict.fromkeys([*(det.get("fixes") or []), *(grounded.get("fixes") or [])]))
+    det["unsupported"] = list(
+        dict.fromkeys([*(det.get("unsupported") or []), *(grounded.get("unsupported") or [])])
+    )
     if not use_llm or not model or model == "deterministic":
         return det
     llm = critique_draft(
@@ -816,12 +835,39 @@ def critique_for_draft(
         num_ctx=num_ctx,
         timeout=timeout,
     )
+    outside = outside_llm_critique(
+        draft,
+        card,
+        base_url=base_url,
+        model=model,
+        num_ctx=num_ctx,
+        timeout=timeout,
+    )
     llm["deterministic"] = {
         "unsupported": det["unsupported"],
         "contradictions": det["contradictions"],
         "unused_notes": det["unused_notes"],
     }
-    llm["fixes"] = list(dict.fromkeys([*llm.get("fixes", []), *det.get("fixes", [])]))
+    llm["grounded"] = grounded
+    llm["outside"] = outside
+    llm["fixes"] = list(
+        dict.fromkeys(
+            [
+                *llm.get("fixes", []),
+                *det.get("fixes", []),
+                *outside.get("fixes", []),
+            ]
+        )
+    )
     llm["contradictions"] = det["contradictions"]
     llm["unused_notes"] = det["unused_notes"]
+    llm["unsupported"] = list(
+        dict.fromkeys(
+            [
+                *llm.get("unsupported", []),
+                *det.get("unsupported", []),
+                *outside.get("unsupported", []),
+            ]
+        )
+    )
     return llm

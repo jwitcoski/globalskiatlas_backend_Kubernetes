@@ -58,6 +58,7 @@ from .validators import (
     note_char_target,
     note_chars,
 )
+from .sanity import apply_grounded_sanity
 from .writing import (
     _reader_fixes,
     attach_tickets_aside,
@@ -272,6 +273,8 @@ def run_passes(
     seed_official_url: str | None = None,
     searxng_url: str | None = None,
     region_seed_urls: list[str] | None = None,
+    latitude: float | None = None,
+    longitude: float | None = None,
 ) -> dict[str, Any]:
     search_model = search_model or model
     writer_model = writer_model or model
@@ -552,6 +555,23 @@ def run_passes(
         )
     key_points = compact_key_points(assemble_key_points(notes, key_points, snippets, name))
     notes = inject_fact_notes(notes, key_points, winter_sports_id=winter_sports_id)
+    notes, key_points, sanity_report = apply_grounded_sanity(
+        notes=notes,
+        key_points=key_points,
+        name=name,
+        state=state,
+        country=country,
+        winter_sports_id=winter_sports_id,
+        latitude=latitude,
+        longitude=longitude,
+    )
+    if sanity_report.get("dropped_notes") or sanity_report.get("dropped_fields"):
+        print(
+            f"  grounded sanity: dropped {len(sanity_report.get('dropped_notes') or [])} notes, "
+            f"{len(sanity_report.get('dropped_fields') or [])} fields",
+            file=sys.stderr,
+            flush=True,
+        )
     brief = page_brief(notes, name=name, key_points=key_points, winter_sports_id=winter_sports_id)
     page_notes = writing_notes(notes, key_points)
     filters = filter_row(
@@ -602,6 +622,7 @@ def run_passes(
             "short_reason": None,
             "unused_notes": [],
             "filters": filters,
+            "sanity": sanity_report,
             "snippets": _research_view(trimmed),
         }
     if thin_write:
@@ -629,6 +650,7 @@ def run_passes(
             "short_reason": None,
             "unused_notes": [],
             "filters": filters,
+            "sanity": sanity_report,
             "notes": notes,
             "writing_notes": page_notes,
             "page_brief": brief,
@@ -716,8 +738,12 @@ def run_passes(
         num_ctx=page_ctx,
         timeout=timeout,
         use_llm=use_llm_critic,
+        winter_sports_id=winter_sports_id,
+        latitude=latitude,
+        longitude=longitude,
     )
     critique["fixes"] = list(critique.get("fixes") or []) + _reader_fixes(draft, page_notes, name)
+    critique["sanity"] = sanity_report
     stage_timings["critique"] = round(time.time() - started, 2)
     if checkpoint is not None:
         checkpoint("critique_complete", {"critique": critique})
@@ -819,6 +845,7 @@ def run_passes(
         "outline": beats,
         "draft": draft,
         "critique": critique,
+        "sanity": sanity_report,
         "rewrite": rewritten,
         "final": final,
         "final_word_count": measured["words"],
