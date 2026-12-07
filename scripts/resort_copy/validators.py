@@ -470,10 +470,39 @@ def drop_duplicate_sentences(text: str) -> str:
     return "\n\n".join(paras).strip()
 
 
+_CATALOG_NOTE = re.compile(
+    r"(?:"
+    r"\b(?:black friday|govx|flowrider|cabana|photo i\.?d|birth certificate|"
+    r"book now|buy online|valid through|no blackout|subject to change|"
+    r"sales tax|option \d|press \d)\b|"
+    r"\d+\s*%\s*off|save\s+\d+\s*%|"
+    r"\(\d{3}\)\s*\d{3}[-.]\d{4}|\b\d{3}[-.]\d{3}[-.]\d{4}\b|"
+    r"\d+\s*(?:'|ft)\s*x\s*\d+|"
+    r"must be \d+ inches tall"
+    r")",
+    re.IGNORECASE,
+)
+_ASIDE_TOPICS = frozenset({"price", "prices", "pass", "passes"})
+
+
+def is_catalog_note(note: dict[str, Any]) -> bool:
+    """Rate sheets, deals, phone trees, waterpark specs — harvest them, do not write them."""
+    topic = str(note.get("topic") or "").lower()
+    if topic in _ASIDE_TOPICS:
+        return True
+    text = str(note.get("text") or "")
+    return bool(_CATALOG_NOTE.search(text))
+
+
+def story_notes(notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Notes the essay may use. Catalog/aside notes stay out of body prose."""
+    return [note for note in notes if not is_catalog_note(note)]
+
+
 def unused_notes(text: str, notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     low = (text or "").lower()
     unused: list[dict[str, Any]] = []
-    for note in notes:
+    for note in story_notes(notes):
         words = [
             w
             for w in re.findall(r"[a-z0-9]+", str(note.get("text") or "").lower())
@@ -598,7 +627,7 @@ def deterministic_critique(
     unused = unused_notes(draft, notes)
     report = length_report(draft, tier)
     if report["short"] and unused:
-        fixes.append("Work unused NOTES into the page. Do not add facts that are not in NOTES.")
+        fixes.append("Work unused story NOTES into the page. Leave catalog NOTES unused.")
     return {
         "checker": "deterministic",
         "unsupported": unsupported,

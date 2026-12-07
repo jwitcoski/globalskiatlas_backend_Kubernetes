@@ -60,6 +60,8 @@ from resort_copy.validators import (  # noqa: E402
     sanitize_notes,
     snippet_entity_decision,
     unused_notes,
+    is_catalog_note,
+    story_notes,
 )
 
 
@@ -311,12 +313,34 @@ class LengthAndCriticTests(unittest.TestCase):
     def test_stitch_puts_leftover_notes_on_a_short_page(self) -> None:
         leftover = [
             {
-                "text": "Day tickets are $89 for adults on a weekend, copied from the rate sheet."
+                "topic": "history",
+                "text": "The T-bar was installed in 1962 after the rope tow failed.",
             }
         ]
         page = _stitch_unused_notes("The hill opened in 1958.", leftover, "small")
-        self.assertIn("$89", page)
+        self.assertIn("1962", page)
         self.assertGreater(len(page), 40)
+
+    def test_catalog_notes_are_not_story_and_not_stitched(self) -> None:
+        cabana = {
+            "topic": "amenity",
+            "text": "Cabanas are 12' x 12' and include a mini fridge. Book now. Call (802) 555-0100.",
+        }
+        deal = {"topic": "price", "text": "Black Friday 40% off day tickets."}
+        history = {
+            "topic": "history",
+            "text": "Jay Peak opened the Aerial Tram in 1967.",
+        }
+        self.assertTrue(is_catalog_note(cabana))
+        self.assertTrue(is_catalog_note(deal))
+        self.assertFalse(is_catalog_note(history))
+        self.assertEqual(story_notes([cabana, deal, history]), [history])
+        self.assertFalse(
+            unused_notes("Jay Peak opened the Aerial Tram in 1967.", [cabana, deal, history])
+        )
+        stitched = _stitch_unused_notes("Jay Peak opened the Aerial Tram in 1967.", [cabana], "large")
+        self.assertNotIn("Cabanas", stitched)
+        self.assertNotIn("555-0100", stitched)
 
     def test_page_fact_remine_keeps_old_and_adds_new(self) -> None:
         prior = [{"topic": "price", "text": "Adult day tickets start at $89."}]

@@ -27,10 +27,12 @@ from .validators import (
     deterministic_critique,
     drop_duplicate_sentences,
     drop_foreign_sentences,
+    is_catalog_note,
     note_chars,
     paragraph_budgets,
     reconcile_distances,
     short_reason_for,
+    story_notes,
     unused_notes,
 )
 
@@ -70,8 +72,19 @@ def _angle_rule(angle: dict[str, str] | None) -> str:
     return (
         f"Visitor angle: {angle.get('label')}. {angle.get('brief')} "
         "Stay in third-person atlas voice. Do not write as I or we. "
+        "Every paragraph must still be from this visitor's trip, not a brochure after the lead. "
         "Open through this angle so the first sentences are not a stock resort overview. "
     )
+
+
+_SELECT_NOTES_RULE = (
+    "NOTES are a pantry, not a checklist. Pick the few facts that serve the visitor angle "
+    "and the current beat. Leave the rest unused. "
+    "Do not copy rate sheets, phone numbers, deal codes, waterpark dimensions, cabana sizes, "
+    "or 'book now' lines into the body. "
+    "It is correct to finish under the character maximum if the leftover notes are catalog. "
+    "Do not add a paragraph just because a note exists. "
+)
 
 
 _PREAMBLE_RE = re.compile(
@@ -310,7 +323,7 @@ def write_draft(
         "Keep the opening year in the history paragraph. "
         "Cut a nearby golf club, banquet hall, or event-space detail before you cut the drive, the year, or who it is for. "
         + length_rule
-        + "Use the NOTES almost in full. Do not compress the page to a few hundred words when NOTES are longer. "
+        + _SELECT_NOTES_RULE
         + "Do not add years, prices, pass names, or places that are not in NOTES. "
         + "Do not recite vertical, trails, lifts, or acreage. "
         + "The resort name, the lifts, the trails, and the vertical drop are already printed on the page from the database. "
@@ -359,7 +372,10 @@ def critique_draft(
     if over:
         length_fix = "One fix must say which sentences or paragraph to cut to get under every maximum. "
     elif bedrock._copy_under_min(measured, goal):
-        length_fix = "Do not ask for a cut. One fix may name an unused NOTES item to add. "
+        length_fix = (
+            "Do not ask for a cut. One fix may name an unused *story* NOTES item to add. "
+            "Do not ask to add catalog leftover (rates, deals, phones, amenity dimensions). "
+        )
     else:
         length_fix = "The length is in range. Do not ask for a cut or an addition. "
     system = (
@@ -489,13 +505,14 @@ def extend_draft(
         "You are the editor. The draft is too short for its print column. "
         f"{bedrock._measured_brief(bedrock.measure_copy(draft, tier), goal)} "
         f"{bedrock.layout_instruction(tier)} "
-        "Keep every existing sentence. Add sentences and paragraphs that use NOTES items the draft does not use yet. "
-        "Copy the unused NOTES almost in full: names, years, and extra clauses. Do not boil them down. "
+        "Keep every existing sentence. If the draft is short, add from unused *story* NOTES only "
+        "(history, who runs it, terrain character, how you get there, where you stay). "
+        "Do not copy unused catalog NOTES. "
         "Do not repeat an idea already in the draft, and do not add any fact that is not in NOTES. "
         "Do not recite vertical, trails, lifts, or acreage. "
         "Plain paragraphs only, one blank line between paragraphs. No title, no markdown. "
         + _GROUNDING_RULE
-        + " If every NOTES item is already used, return the draft unchanged. "
+        + " If leftover NOTES are catalog, return the draft unchanged. "
         + bedrock._BANNED_TRAVEL_CLICHES_RULE
         + " "
         + bedrock._ATLAS_PROSE_LEADIN_RULE
@@ -608,7 +625,7 @@ def rewrite_draft(
         "Follow OUTLINE order. "
         + _angle_rule(angle)
         + merge
-        + "Keep every non-price fact that is already in the draft or NOTES. Do not add facts. "
+        + "Keep the visit story. Do not pull leftover catalog NOTES into the rewrite. Do not add facts. "
         + _STORY_ORDER_RULE
         + _TICKETS_ASIDE_RULE
         + "Weave a through-line: each paragraph must hand off to the next. "
@@ -738,7 +755,8 @@ def produce_draft(
 
 
 def _stitch_unused_notes(text: str, leftover: list[dict[str, Any]], tier: str) -> str:
-    """Append leftover note text as paragraphs so the model cannot throw the pile away."""
+    """Append leftover *story* notes when the plate is short. Catalog notes stay out."""
+    leftover = [note for note in leftover if not is_catalog_note(note)]
     if not leftover:
         return text
     goal = bedrock.copy_goal_for_tier(tier)

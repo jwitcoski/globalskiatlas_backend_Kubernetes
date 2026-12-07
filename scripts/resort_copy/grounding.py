@@ -20,8 +20,8 @@ _GROUNDING_RULE = (
     "Do not describe weather, snow conditions, scenery, mood, or atmosphere. "
     "Do not write about fireplaces, cozy lodges, hot cocoa, apres-ski, crisp air, powder, or how the place feels. "
     "Do not invent trail names, lifts, restaurants, events, or amenities. "
-    "If unused NOTES remain, keep writing from them. A shorter page is correct only when every NOTES item is already used. "
-    "Padding with facts that are not in NOTES is wrong."
+    "If unused story NOTES remain, you may use them. Catalog leftover (rates, deals, phones, waterpark specs) stays unused. "
+    "A shorter page is correct when the leftover NOTES are catalog. Padding with facts that are not in NOTES is wrong."
 )
 
 

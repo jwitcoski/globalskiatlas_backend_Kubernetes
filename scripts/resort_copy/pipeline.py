@@ -58,6 +58,7 @@ from .validators import (
     unused_notes,
     note_char_target,
     note_chars,
+    story_notes,
 )
 from .sanity import apply_grounded_sanity
 from .writing import (
@@ -575,6 +576,7 @@ def run_passes(
         )
     brief = page_brief(notes, name=name, key_points=key_points, winter_sports_id=winter_sports_id)
     page_notes = writing_notes(notes, key_points)
+    body_notes = story_notes(page_notes)
     filters = filter_row(
         resort=resort_label,
         tier=_tier_key(tier),
@@ -681,7 +683,7 @@ def run_passes(
     started = time.time()
     angle = visitor_angle(tier, winter_sports_id=winter_sports_id, resort_label=resort_label)
     beats = outline_beats(
-        page_notes,
+        body_notes,
         resort_label=resort_label,
         beat_cap=beat_cap,
         base_url=base_url,
@@ -700,7 +702,7 @@ def run_passes(
     print("write: starting", file=sys.stderr, flush=True)
     started = time.time()
     draft = produce_draft(
-        page_notes,
+        body_notes,
         beats,
         resort_label=resort_label,
         tier=tier,
@@ -714,7 +716,7 @@ def run_passes(
     )
     if not draft.strip():
         draft = write_draft(
-            page_notes,
+            body_notes,
             beats,
             resort_label=resort_label,
             tier=tier,
@@ -725,7 +727,7 @@ def run_passes(
             brief=brief,
             angle=angle,
         )
-    draft = finish_prose(draft, page_notes, name=name, country=country, state=state, tier=tier)
+    draft = finish_prose(draft, body_notes, name=name, country=country, state=state, tier=tier)
     stage_timings["draft"] = round(time.time() - started, 2)
     if checkpoint is not None:
         checkpoint("draft_complete", {"draft": draft})
@@ -733,7 +735,7 @@ def run_passes(
     started = time.time()
     critique = critique_for_draft(
         draft,
-        page_notes,
+        body_notes,
         tier=tier,
         name=name,
         country=country,
@@ -749,7 +751,7 @@ def run_passes(
         key_points=key_points,
         verify_model=writer_model,
     )
-    critique["fixes"] = list(critique.get("fixes") or []) + _reader_fixes(draft, page_notes, name)
+    critique["fixes"] = list(critique.get("fixes") or []) + _reader_fixes(draft, body_notes, name)
     critique["sanity"] = sanity_report
     stage_timings["critique"] = round(time.time() - started, 2)
     if checkpoint is not None:
@@ -758,7 +760,7 @@ def run_passes(
     if critique.get("fixes"):
         final = edit_draft(
             draft,
-            page_notes,
+            body_notes,
             critique,
             resort_label=resort_label,
             tier=tier,
@@ -769,15 +771,15 @@ def run_passes(
         )
     else:
         final = draft
-    final = finish_prose(final, page_notes, name=name, country=country, state=state, tier=tier)
+    final = finish_prose(final, body_notes, name=name, country=country, state=state, tier=tier)
     # Rewrite is a full extra model call. Skip unless the plate is still short/broken.
-    needs_rewrite = bool(critique.get("fixes")) or short_reason_for(final, page_notes, tier) is not None
+    needs_rewrite = bool(critique.get("fixes")) or short_reason_for(final, body_notes, tier) is not None
     if needs_rewrite:
         print("rewrite: starting", file=sys.stderr, flush=True)
         started_rewrite = time.time()
         rewritten = rewrite_draft(
             final,
-            page_notes,
+            body_notes,
             beats,
             resort_label=resort_label,
             tier=tier,
@@ -788,7 +790,7 @@ def run_passes(
             brief=brief,
             angle=angle,
         )
-        rewritten = finish_prose(rewritten, page_notes, name=name, country=country, state=state, tier=tier)
+        rewritten = finish_prose(rewritten, body_notes, name=name, country=country, state=state, tier=tier)
         stage_timings["rewrite"] = round(time.time() - started_rewrite, 2)
         if checkpoint is not None:
             checkpoint("rewrite_complete", {"rewrite": rewritten})
@@ -799,7 +801,7 @@ def run_passes(
     print("length: starting", file=sys.stderr, flush=True)
     final, short_reason, leftover = length_control_loop(
         final,
-        page_notes,
+        body_notes,
         resort_label=resort_label,
         tier=tier,
         base_url=base_url,
@@ -807,14 +809,14 @@ def run_passes(
         num_ctx=page_ctx,
         timeout=timeout,
     )
-    final = finish_prose(final, page_notes, name=name, country=country, state=state, tier=tier)
-    if short_reason_for(final, page_notes, tier) is None:
+    final = finish_prose(final, body_notes, name=name, country=country, state=state, tier=tier)
+    if short_reason_for(final, body_notes, tier) is None:
         short_reason = None
     else:
-        short_reason = short_reason or short_reason_for(final, page_notes, tier)
+        short_reason = short_reason or short_reason_for(final, body_notes, tier)
     # Day tickets / pass products sit in a dated aside so body prose stays a story.
     final = attach_tickets_aside(final, page_notes, key_points)
-    leftover = unused_notes(final, page_notes)
+    leftover = unused_notes(final, body_notes)
     stage_timings["edit"] = round(time.time() - started, 2)
     if checkpoint is not None:
         checkpoint("extend_complete", {"final": final, "short_reason": short_reason})
