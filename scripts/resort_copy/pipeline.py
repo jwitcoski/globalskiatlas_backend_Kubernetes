@@ -25,6 +25,7 @@ from .brief import (
     inject_fact_notes,
     page_brief,
     usable_note_chars,
+    visitor_angle,
     writing_notes,
 )
 from .filters import (
@@ -669,8 +670,8 @@ def run_passes(
         }
     print("outline: starting", file=sys.stderr, flush=True)
     goal = bedrock.copy_goal_for_tier(tier)
-    # Never ask for more beats than the print plate can hold.
-    beat_cap = min(TIER_BEATS.get(_tier_key(tier), 5), int(goal.paragraphs[1]))
+    # Five story parts, never more beats than the print plate can hold.
+    beat_cap = min(5, TIER_BEATS.get(_tier_key(tier), 5), int(goal.paragraphs[1]))
     page_ctx = num_ctx
     if _tier_key(tier) == "large":
         # Twice the print size is about 16,000 characters of notes. 8192 tokens clips that pile.
@@ -678,22 +679,24 @@ def run_passes(
     elif _tier_key(tier) == "medium":
         page_ctx = max(num_ctx, 8192)
     started = time.time()
-    # One outline shape per plate size. The same pattern is reused for every resort.
-    beats = default_visitor_beats(brief or "", beat_cap)
+    angle = visitor_angle(tier, winter_sports_id=winter_sports_id, resort_label=resort_label)
+    beats = outline_beats(
+        page_notes,
+        resort_label=resort_label,
+        beat_cap=beat_cap,
+        base_url=base_url,
+        model=search_model,
+        num_ctx=page_ctx,
+        timeout=timeout,
+        brief=brief,
+        angle=angle,
+        tier=tier,
+    )
     if not beats:
-        beats = outline_beats(
-            page_notes,
-            resort_label=resort_label,
-            beat_cap=beat_cap,
-            base_url=base_url,
-            model=search_model,
-            num_ctx=page_ctx,
-            timeout=timeout,
-            brief=brief,
-        )
+        beats = default_visitor_beats(brief or "", beat_cap, angle=angle)
     stage_timings["outline"] = round(time.time() - started, 2)
     if checkpoint is not None:
-        checkpoint("outline_complete", {"outline": beats})
+        checkpoint("outline_complete", {"outline": beats, "visitor_angle": angle})
     print("write: starting", file=sys.stderr, flush=True)
     started = time.time()
     draft = produce_draft(
@@ -707,6 +710,7 @@ def run_passes(
         timeout=timeout,
         name=name,
         brief=brief,
+        angle=angle,
     )
     if not draft.strip():
         draft = write_draft(
@@ -719,6 +723,7 @@ def run_passes(
             num_ctx=page_ctx,
             timeout=timeout,
             brief=brief,
+            angle=angle,
         )
     draft = finish_prose(draft, page_notes, name=name, country=country, state=state, tier=tier)
     stage_timings["draft"] = round(time.time() - started, 2)
@@ -741,6 +746,8 @@ def run_passes(
         winter_sports_id=winter_sports_id,
         latitude=latitude,
         longitude=longitude,
+        key_points=key_points,
+        verify_model=writer_model,
     )
     critique["fixes"] = list(critique.get("fixes") or []) + _reader_fixes(draft, page_notes, name)
     critique["sanity"] = sanity_report
@@ -779,6 +786,7 @@ def run_passes(
             num_ctx=page_ctx,
             timeout=timeout,
             brief=brief,
+            angle=angle,
         )
         rewritten = finish_prose(rewritten, page_notes, name=name, country=country, state=state, tier=tier)
         stage_timings["rewrite"] = round(time.time() - started_rewrite, 2)
@@ -843,6 +851,7 @@ def run_passes(
         "page_brief": brief,
         "key_points": key_points,
         "outline": beats,
+        "visitor_angle": angle,
         "draft": draft,
         "critique": critique,
         "sanity": sanity_report,

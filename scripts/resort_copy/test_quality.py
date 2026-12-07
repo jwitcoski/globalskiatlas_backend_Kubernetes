@@ -940,6 +940,72 @@ class BriefTests(unittest.TestCase):
         self.assertEqual(TIER_BEATS["medium"], 7)
         self.assertEqual(TIER_BEATS["large"], 14)
 
+    def test_small_angles_rotate_and_are_stable(self) -> None:
+        from resort_copy.brief import visitor_angle
+
+        a = visitor_angle("small", winter_sports_id="111")
+        b = visitor_angle("small", winter_sports_id="111")
+        self.assertEqual(a["id"], b["id"])
+        ids = {visitor_angle("small", winter_sports_id=str(i))["id"] for i in range(40)}
+        self.assertGreaterEqual(len(ids), 3)
+        self.assertEqual(visitor_angle("medium", winter_sports_id="1")["id"], "student")
+        self.assertEqual(visitor_angle("large", winter_sports_id="1")["id"], "destination")
+
+    def test_five_part_fallback_keeps_order(self) -> None:
+        from resort_copy.brief import default_visitor_beats, visitor_angle
+
+        brief = (
+            "[who]\nA public family hill.\n\n"
+            "[history]\nOpened in 1958.\n\n"
+            "[terrain]\nA short face with a park.\n\n"
+            "[access]\nTen minutes from town.\n\n"
+            "[lodging]\nA cafeteria at the base.\n"
+        )
+        angle = visitor_angle("small", winter_sports_id="9")
+        beats = default_visitor_beats(brief, 5, angle=angle)
+        blob = " ".join(beats).lower()
+        self.assertIn("overview", blob)
+        self.assertIn("history", blob)
+        self.assertIn("terrain", blob)
+        self.assertIn("access", blob)
+        self.assertTrue("stay" in blob or "lodging" in blob, beats)
+        self.assertTrue(beats[0].lower().startswith("overview"), beats)
+
+    def test_duplicate_sentences_dropped_in_code(self) -> None:
+        from resort_copy.validators import drop_duplicate_sentences, duplicate_sentences
+
+        text = (
+            "Families park beside the lodge and walk to the rope tow. "
+            "The cafeteria sells cocoa after last chair. "
+            "Families park beside the lodge and walk to the rope tow."
+        )
+        self.assertTrue(duplicate_sentences(text))
+        cleaned = drop_duplicate_sentences(text)
+        self.assertEqual(cleaned.count("Families park beside the lodge"), 1)
+
+    def test_verify_merges_json_contradictions(self) -> None:
+        from unittest.mock import patch
+
+        from resort_copy.writing import verify_draft_against_notes
+
+        payload = {
+            "contradictions": ["The hill opened in 1999"],
+            "unsupported": [],
+            "fixes": ["Use 1958 from GROUND_JSON, not 1999."],
+        }
+        with patch("resort_copy.writing._chat_json", return_value=payload):
+            report = verify_draft_against_notes(
+                "The hill opened in 1999. Families still ski here.",
+                [{"topic": "history", "text": "Opened in 1958."}],
+                base_url="http://localhost",
+                model="x",
+                num_ctx=1024,
+                timeout=5,
+            )
+        self.assertEqual(report["checker"], "verify")
+        self.assertTrue(report["contradictions"])
+        self.assertTrue(report["fixes"])
+
     def test_tickets_aside_and_second_person_critique(self) -> None:
         from resort_copy.writing import attach_tickets_aside, tickets_passes_aside
 

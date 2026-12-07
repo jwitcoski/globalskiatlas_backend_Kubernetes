@@ -7,7 +7,7 @@ from typing import Any
 
 from . import bedrock
 
-from .brief import blocks_for_beat, default_visitor_beats
+from .brief import blocks_for_beat, default_visitor_beats, visitor_angle
 from .config import (
     _tier_key,
     section_writing_for,
@@ -25,6 +25,7 @@ from .ollama_client import (
 from .validators import (
     assign_sections,
     deterministic_critique,
+    drop_duplicate_sentences,
     drop_foreign_sentences,
     note_chars,
     paragraph_budgets,
@@ -52,9 +53,25 @@ _TICKETS_ASIDE_RULE = (
 )
 
 _STORY_ORDER_RULE = (
-    "Body order: overview, history, terrain, night riding (if NOTES have it), "
-    "access and parking, then lodging and food. "
+    "Body order is always five parts: overview, history, terrain "
+    "(fold night riding into terrain when NOTES have it), access, then stay and scene. "
 )
+
+_SMALL_MERGE_RULE = (
+    "This is a small plate (2–3 paragraphs). Cover all five story parts by merging "
+    "adjacent parts: typically overview+history, then terrain, then access+stay. "
+    "Do not drop a part that NOTES support. "
+)
+
+
+def _angle_rule(angle: dict[str, str] | None) -> str:
+    if not angle:
+        return ""
+    return (
+        f"Visitor angle: {angle.get('label')}. {angle.get('brief')} "
+        "Stay in third-person atlas voice. Do not write as I or we. "
+        "Open through this angle so the first sentences are not a stock resort overview. "
+    )
 
 
 _PREAMBLE_RE = re.compile(
@@ -155,24 +172,24 @@ def outline_beats(
     num_ctx: int,
     timeout: float,
     brief: str | None = None,
+    angle: dict[str, str] | None = None,
+    tier: str = "small",
 ) -> list[str]:
+    angle = angle or visitor_angle(tier, resort_label=resort_label)
+    cap = min(beat_cap, 5)
     system = (
-        "You are the outline pass. Plan the PAGE as one short atlas article, "
-        "not as a checklist of topics. "
+        "You are the outline pass. Plan the PAGE from NOTES as one atlas article. "
         "Output one JSON object and nothing else. "
         '{"beats":["short beat, 18 words or fewer"]}. '
-        f"Use at most {beat_cap} beats; that is the print paragraph budget. "
-        "One beat is one paragraph. Never invent empty beats to fill the count. "
-        "Body order must be: overview of the hill and who it suits; history; terrain "
-        "(including parks and lessons); night riding only if the brief has night or lit terrain; "
-        "access and parking; lodging and food. "
-        "Do not create a beat for day-ticket prices or pass products; those go in a separate "
-        "Tickets and passes note after the article. "
-        "Each beat must hand off to the next so the page reads as one article. "
-        "Do not use bare topic labels like prices, lodging, or access as beats. "
-        "Write each beat as a story job, e.g. 'Overview of who the hill suits'. "
-        "Use only the brief. Do not add facts. Skip a beat when the brief has nothing for it. "
-        "The page title is already the resort name. No headings like Historically or Overall."
+        f"There are five story parts in this order: overview, history, terrain, access, stay. "
+        f"Use at most {cap} beats. "
+        "The first beat MUST open through the visitor angle using a hook that appears in NOTES, "
+        "not a generic 'this is a family hill' line. "
+        + _angle_rule(angle)
+        + "Do not create a beat for day-ticket prices or pass products. "
+        "Each beat is a story job, not a topic label. Use only NOTES. Do not add facts. "
+        "Skip a later part only when NOTES have nothing for it. Keep overview. "
+        "The page title is already the resort name."
     )
     material = brief.strip() if brief and brief.strip() else json.dumps(notes, ensure_ascii=False)
     try:
@@ -180,9 +197,12 @@ def outline_beats(
             base_url=base_url,
             model=model,
             system_text=system,
-            user_text=f"Resort: {resort_label}\n\nPAGE BRIEF:\n{material}\n",
-            temperature=0.2,
-            num_predict=max(400, beat_cap * 40),
+            user_text=(
+                f"Resort: {resort_label}\nANGLE: {angle.get('label')}\n\n"
+                f"PAGE BRIEF / NOTES:\n{material}\n"
+            ),
+            temperature=0.35,
+            num_predict=max(400, cap * 48),
             num_ctx=num_ctx,
             timeout=timeout,
         )
@@ -190,17 +210,17 @@ def outline_beats(
         raw = None
     else:
         raw = payload.get("beats")
-    fallback = default_visitor_beats(brief or "", beat_cap)
+    fallback = default_visitor_beats(brief or "", cap, angle=angle)
     if not isinstance(raw, list):
-        return fallback or [n["text"] for n in notes[:beat_cap]]
+        return fallback or [n["text"] for n in notes[:cap]]
     beats = [str(b).strip() for b in raw if str(b).strip()]
     heading_only = bool(beats) and all(
         re.fullmatch(r"[a-z][a-z_ ]{0,20}", b.lower()) and " " not in b.strip()
         for b in beats
     )
     if heading_only or not beats:
-        return fallback or beats[:beat_cap] or [n["text"] for n in notes[:beat_cap]]
-    return beats[:beat_cap]
+        return fallback or beats[:cap] or [n["text"] for n in notes[:cap]]
+    return beats[:cap]
 
 
 def _clean_prose(text: str) -> str:
@@ -268,13 +288,20 @@ def write_draft(
     num_ctx: int,
     timeout: float,
     brief: str | None = None,
+    angle: dict[str, str] | None = None,
 ) -> str:
     key = _tier_key(tier)
     length_rule = bedrock.layout_instruction(key) + " "
+    angle = angle or visitor_angle(tier, resort_label=resort_label)
+    merge = _SMALL_MERGE_RULE if key == "small" else (
+        "One paragraph per story part. Medium plates may split terrain or stay if NOTES are rich. "
+    )
     system = (
-        "You are the writer. Follow OUTLINE order: one paragraph per beat, in that order. Use only NOTES. "
+        "You are the writer. Follow OUTLINE order. Use only NOTES. "
         "Write one continuous article. Each paragraph must hand off to the next so the page reads as one piece, "
         "not as disconnected fact blocks. End a paragraph so the next beat can begin without a hard reset. "
+        + _angle_rule(angle)
+        + merge
         + _STORY_ORDER_RULE
         + _TICKETS_ASIDE_RULE
         + "When notes include the opening year, public versus private, or the setting, use them. "
@@ -298,7 +325,8 @@ def write_draft(
         + bedrock._ATLAS_PROSE_LEADIN_RULE
     )
     user = (
-        f"Resort: {resort_label}\n\nOUTLINE:\n{json.dumps(beats, ensure_ascii=False)}\n\n"
+        f"Resort: {resort_label}\nANGLE: {angle.get('label')}\n\n"
+        f"OUTLINE:\n{json.dumps(beats, ensure_ascii=False)}\n\n"
         + (f"PAGE BRIEF:\n{brief}\n\n" if brief else "")
         + f"NOTES:\n{json.dumps(notes, ensure_ascii=False)}\n"
     )
@@ -307,7 +335,7 @@ def write_draft(
         model=model,
         system_text=system,
         user_text=user,
-        temperature=0.4,
+        temperature=0.45,
         num_predict=_num_predict(key),
         num_ctx=num_ctx,
         timeout=timeout,
@@ -569,13 +597,18 @@ def rewrite_draft(
     num_ctx: int,
     timeout: float,
     brief: str | None = None,
+    angle: dict[str, str] | None = None,
 ) -> str:
     """Whole-page rewrite after the editor: one article in outline order."""
     goal = bedrock.copy_goal_for_tier(tier)
+    angle = angle or visitor_angle(tier, resort_label=resort_label)
+    merge = _SMALL_MERGE_RULE if _tier_key(tier) == "small" else ""
     system = (
         "You rewrite the edited draft as one atlas article. "
-        "Follow OUTLINE order. One paragraph per beat, in that order. "
-        "Keep every non-price fact that is already in the draft or NOTES. Do not add facts. "
+        "Follow OUTLINE order. "
+        + _angle_rule(angle)
+        + merge
+        + "Keep every non-price fact that is already in the draft or NOTES. Do not add facts. "
         + _STORY_ORDER_RULE
         + _TICKETS_ASIDE_RULE
         + "Weave a through-line: each paragraph must hand off to the next. "
@@ -591,7 +624,8 @@ def rewrite_draft(
         + bedrock._BANNED_TRAVEL_CLICHES_RULE
     )
     user = (
-        f"Resort: {resort_label}\n\nOUTLINE:\n{json.dumps(beats, ensure_ascii=False)}\n\n"
+        f"Resort: {resort_label}\nANGLE: {angle.get('label')}\n\n"
+        f"OUTLINE:\n{json.dumps(beats, ensure_ascii=False)}\n\n"
         + (f"PAGE BRIEF:\n{brief}\n\n" if brief else "")
         + f"NOTES:\n{json.dumps(notes, ensure_ascii=False)}\n\n"
         f"EDITED DRAFT:\n{draft}\n"
@@ -673,6 +707,7 @@ def produce_draft(
     name: str = "",
     section_writing: bool | None = None,
     brief: str | None = None,
+    angle: dict[str, str] | None = None,
 ) -> str:
     use_sections = section_writing_for(tier) if section_writing is None else section_writing
     if use_sections:
@@ -698,6 +733,7 @@ def produce_draft(
         num_ctx=num_ctx,
         timeout=timeout,
         brief=brief,
+        angle=angle,
     )
 
 
@@ -791,10 +827,62 @@ def finish_prose(
     state: str | None,
     tier: str,
 ) -> str:
-    """Apply note distances and drop sentences that name some other place."""
+    """Apply note distances, drop foreign sentences, and scrub duplicate sentences in code."""
     text = reconcile_distances(text, notes)
     text = drop_foreign_sentences(text, notes, name=name, country=country, state=state)
+    text = drop_duplicate_sentences(text)
     return _fit_to_layout(text, tier) if text.strip() else text
+
+
+def verify_draft_against_notes(
+    draft: str,
+    notes: list[dict[str, Any]],
+    *,
+    key_points: dict[str, Any] | None = None,
+    base_url: str,
+    model: str,
+    num_ctx: int,
+    timeout: float,
+) -> dict[str, Any]:
+    """Third pass: each claim vs NOTES/JSON. No new facts."""
+    system = (
+        "You verify DRAFT against GROUND_JSON only. "
+        "Output one JSON object: "
+        '{"contradictions":["draft claim that conflicts with GROUND_JSON"],'
+        '"unsupported":["draft claim GROUND_JSON does not contain"],'
+        '"fixes":["imperative fix that deletes or rewrites using GROUND_JSON only"]}. '
+        "Do not add facts. Empty arrays if the draft is consistent."
+    )
+    ground = {"notes": notes, "key_points": key_points or {}}
+    try:
+        payload = _chat_json(
+            base_url=base_url,
+            model=model,
+            system_text=system,
+            user_text=f"GROUND_JSON:\n{json.dumps(ground, ensure_ascii=False)}\n\nDRAFT:\n{draft}\n",
+            temperature=0.1,
+            num_predict=700,
+            num_ctx=num_ctx,
+            timeout=timeout,
+        )
+    except (json.JSONDecodeError, OllamaJsonError, Exception) as exc:  # noqa: BLE001
+        return {
+            "checker": "verify",
+            "contradictions": [],
+            "unsupported": [],
+            "fixes": [],
+            "error": str(exc)[:300],
+        }
+    if not isinstance(payload, dict):
+        return {"checker": "verify", "contradictions": [], "unsupported": [], "fixes": []}
+    out: dict[str, Any] = {"checker": "verify"}
+    for key in ("contradictions", "unsupported", "fixes"):
+        raw = payload.get(key)
+        items = [str(x).strip() for x in raw if str(x).strip()] if isinstance(raw, list) else []
+        if key != "fixes":
+            items = [item for item in items if _claim_in_draft(item, draft)]
+        out[key] = items
+    return out
 
 
 def critique_for_draft(
@@ -813,6 +901,8 @@ def critique_for_draft(
     winter_sports_id: str | None = None,
     latitude: float | None = None,
     longitude: float | None = None,
+    key_points: dict[str, Any] | None = None,
+    verify_model: str | None = None,
 ) -> dict[str, Any]:
     """Deterministic + grounded geo/pass checks. Optional model critics cannot invent facts."""
     from .sanity import grounded_critique, ground_truth_card, outside_llm_critique
@@ -832,6 +922,25 @@ def critique_for_draft(
     det["unsupported"] = list(
         dict.fromkeys([*(det.get("unsupported") or []), *(grounded.get("unsupported") or [])])
     )
+    verify_name = verify_model or (model if use_llm and model and model != "deterministic" else None)
+    if verify_name:
+        verify = verify_draft_against_notes(
+            draft,
+            notes,
+            key_points=key_points,
+            base_url=base_url,
+            model=verify_name,
+            num_ctx=num_ctx,
+            timeout=timeout,
+        )
+        det["verify"] = verify
+        det["fixes"] = list(dict.fromkeys([*(det.get("fixes") or []), *(verify.get("fixes") or [])]))
+        det["unsupported"] = list(
+            dict.fromkeys([*(det.get("unsupported") or []), *(verify.get("unsupported") or [])])
+        )
+        det["contradictions"] = list(
+            dict.fromkeys([*(det.get("contradictions") or []), *(verify.get("contradictions") or [])])
+        )
     if not use_llm or not model or model == "deterministic":
         return det
     llm = critique_draft(
@@ -858,16 +967,18 @@ def critique_for_draft(
     }
     llm["grounded"] = grounded
     llm["outside"] = outside
+    llm["verify"] = det.get("verify") or {}
     llm["fixes"] = list(
         dict.fromkeys(
             [
                 *llm.get("fixes", []),
                 *det.get("fixes", []),
                 *outside.get("fixes", []),
+                *((det.get("verify") or {}).get("fixes") or []),
             ]
         )
     )
-    llm["contradictions"] = det["contradictions"]
+    llm["contradictions"] = list(dict.fromkeys(det.get("contradictions") or []))
     llm["unused_notes"] = det["unused_notes"]
     llm["unsupported"] = list(
         dict.fromkeys(

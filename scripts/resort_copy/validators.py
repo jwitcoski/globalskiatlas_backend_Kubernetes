@@ -388,6 +388,88 @@ def reconcile_distances(text: str, notes: list[dict[str, Any]]) -> str:
     return text
 
 
+_SENT_SPLIT = re.compile(r"(?<=[.!?])\s+")
+
+
+def _norm_sentence(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip().lower())
+
+
+def sentence_list(text: str) -> list[str]:
+    out: list[str] = []
+    for para in bedrock._paragraphs(text or ""):
+        for sentence in _SENT_SPLIT.split(para):
+            s = sentence.strip()
+            if s:
+                out.append(s)
+    return out
+
+
+def duplicate_sentences(text: str) -> list[str]:
+    """Later sentences that repeat an earlier one (exact or high token overlap)."""
+    seen: list[tuple[str, set[str]]] = []
+    dups: list[str] = []
+    for sentence in sentence_list(text):
+        norm = _norm_sentence(sentence)
+        if len(norm) < 24:
+            seen.append((norm, set(re.findall(r"[a-z0-9']{3,}", norm))))
+            continue
+        tokens = set(re.findall(r"[a-z0-9']{3,}", norm))
+        is_dup = False
+        for prior, prior_tok in seen:
+            if norm == prior:
+                is_dup = True
+                break
+            if tokens and prior_tok:
+                overlap = len(tokens & prior_tok) / max(len(tokens | prior_tok), 1)
+                if overlap >= 0.85 and abs(len(tokens) - len(prior_tok)) <= 4:
+                    is_dup = True
+                    break
+        if is_dup:
+            dups.append(sentence)
+        seen.append((norm, tokens))
+    return dups
+
+
+def drop_duplicate_sentences(text: str) -> str:
+    """Keep the first occurrence of each sentence; drop later duplicates in code, not the prompt."""
+    seen: set[str] = set()
+    paras: list[str] = []
+    changed = False
+    for para in bedrock._paragraphs(text or ""):
+        kept: list[str] = []
+        for sentence in _SENT_SPLIT.split(para):
+            s = sentence.strip()
+            if not s:
+                continue
+            norm = _norm_sentence(s)
+            if len(norm) >= 24 and norm in seen:
+                changed = True
+                continue
+            tokens = set(re.findall(r"[a-z0-9']{3,}", norm))
+            near = False
+            if len(norm) >= 24:
+                for prior in seen:
+                    prior_tok = set(re.findall(r"[a-z0-9']{3,}", prior))
+                    if tokens and prior_tok:
+                        overlap = len(tokens & prior_tok) / max(len(tokens | prior_tok), 1)
+                        if overlap >= 0.85 and abs(len(tokens) - len(prior_tok)) <= 4:
+                            near = True
+                            break
+            if near:
+                changed = True
+                continue
+            seen.add(norm)
+            kept.append(s)
+        if kept:
+            paras.append(" ".join(kept))
+        elif para.strip():
+            changed = True
+    if not changed:
+        return text
+    return "\n\n".join(paras).strip()
+
+
 def unused_notes(text: str, notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     low = (text or "").lower()
     unused: list[dict[str, Any]] = []
@@ -485,6 +567,7 @@ def deterministic_critique(
                 unsupported.append(sentence.strip())
     cliches = [m.group(0) for m in _CLICHE.finditer(draft or "")]
     contradictions = distance_contradictions(draft, notes)
+    dups = duplicate_sentences(draft)
     fixes: list[str] = []
     if name and (draft or "").lstrip().lower().startswith(name.lower()):
         fixes.append("The page title is the resort name. Rewrite the opening so it does not start with that name.")
@@ -507,6 +590,8 @@ def deterministic_critique(
         )
     for item in contradictions:
         fixes.append(f"Fix contradiction using NOTES only: {item}")
+    if dups:
+        fixes.append("Delete repeated sentences; say each fact once.")
     for claim in unsupported:
         if claim.startswith("names"):
             fixes.append(f"Delete the sentence that introduces {claim}.")
@@ -519,6 +604,7 @@ def deterministic_critique(
         "unsupported": unsupported,
         "cliches": cliches,
         "contradictions": contradictions,
+        "duplicate_sentences": dups,
         "fixes": fixes,
         "unused_notes": [n.get("text") for n in unused],
         "length": report,

@@ -1,6 +1,7 @@
 """Turn the sticky pile into a page brief and a typed fact card."""
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Any
 
@@ -275,19 +276,80 @@ def page_brief(
     return "\n".join(lines).strip()
 
 
-# Story arc for the outline: each beat is one paragraph.
-# Order: overview → history → terrain → night riding → access/parking → lodging.
-# Day-ticket prices and pass products are NOT prose beats; they go in a dated
-# "Tickets and passes" aside after the article (see writing.tickets_passes_aside).
-NARRATIVE_BEATS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+# Fixed 5-part atlas article. Night riding folds into terrain when the brief has it.
+# Day-ticket prices and pass products are NOT prose beats.
+STORY_PARTS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("overview", "Overview: what kind of hill this is and who it suits", ("who",)),
     ("history", "History: how and when the place started", ("history",)),
-    ("terrain", "Terrain: how the mountain skis, linked hills, parks, and lessons", ("terrain", "school")),
-    ("night_riding", "Night riding and lit terrain when the brief has it", ("scene",)),
+    ("terrain", "Terrain: how the mountain skis, parks, lessons, and night riding when present", ("terrain", "school", "scene")),
     ("access", "Access and parking: drive, bus, airport, reservations", ("access",)),
-    ("lodging", "Lodging, food, and the base after skiing", ("lodging", "food", "town")),
-    ("season", "When the season runs and snowmaking", ("season",)),
+    ("stay", "Stay and scene: lodging, food, and the base after skiing", ("lodging", "food", "town", "season")),
 )
+
+# Older name used by tests/imports.
+NARRATIVE_BEATS = STORY_PARTS
+
+_SMALL_ANGLES: tuple[dict[str, str], ...] = (
+    {
+        "id": "local_family",
+        "label": "local family bringing kids to the town hill",
+        "brief": (
+            "Frame the page around a local family bringing children to their town hill: "
+            "short drive, beginner terrain, lodge snacks, and a regular after-school or weekend ritual."
+        ),
+    },
+    {
+        "id": "after_work",
+        "label": "after-work or weeknight local",
+        "brief": (
+            "Frame the page around a local who skis after work or on a weeknight: "
+            "lights, a short window on snow, parking, and getting home the same evening."
+        ),
+    },
+    {
+        "id": "first_timer",
+        "label": "learn-to-ski first-timer at the neighborhood hill",
+        "brief": (
+            "Frame the page around a first-timer or learn-to-ski visit at the neighborhood hill: "
+            "lessons, gentle pitches, rental shack, and a first day that stays close to town."
+        ),
+    },
+)
+_MEDIUM_ANGLE = {
+    "id": "student",
+    "label": "high-school or college skier",
+    "brief": (
+        "Frame the page around a high-school or college skier: carpool, night laps, "
+        "the park, a weekend mountain, and a cheap way to spend the season."
+    ),
+}
+_LARGE_ANGLE = {
+    "id": "destination",
+    "label": "destination skier coming in from out of town",
+    "brief": (
+        "Frame the page around a destination skier arriving from out of town: "
+        "the trip in, base lodging, and how a visit to this mountain actually feels."
+    ),
+}
+
+
+def visitor_angle(
+    tier: str,
+    winter_sports_id: str | None = None,
+    resort_label: str = "",
+) -> dict[str, str]:
+    """Stable visitor lens. Small hills rotate three angles so essays do not stale."""
+    from .config import _tier_key
+
+    key = _tier_key(tier)
+    if key == "medium":
+        return dict(_MEDIUM_ANGLE)
+    if key == "large":
+        return dict(_LARGE_ANGLE)
+    seed = str(winter_sports_id or "").strip() or str(resort_label or "").strip() or "small"
+    digest = hashlib.sha1(seed.encode("utf-8")).hexdigest()
+    idx = int(digest[:8], 16) % len(_SMALL_ANGLES)
+    return dict(_SMALL_ANGLES[idx])
 
 # Back-compat name used by older tests/imports.
 VISITOR_BEATS: tuple[tuple[str, str], ...] = tuple((key, line) for key, line, _sources in NARRATIVE_BEATS)
@@ -308,15 +370,28 @@ def brief_sections(brief: str) -> dict[str, list[str]]:
     return buckets
 
 
-def default_visitor_beats(brief: str, beat_cap: int) -> list[str]:
-    """Deterministic narrative outline: story order, only beats the brief can fill."""
+def default_visitor_beats(
+    brief: str,
+    beat_cap: int,
+    *,
+    angle: dict[str, str] | None = None,
+) -> list[str]:
+    """Deterministic 5-part outline. Angle only colors the opening beat."""
     sections = brief_sections(brief)
+    lens = (angle or {}).get("label") or ""
     beats: list[str] = []
-    for _key, line, sources in NARRATIVE_BEATS:
-        if any(sections.get(src) for src in sources):
-            beats.append(line)
+    for key, line, sources in STORY_PARTS:
+        filled = any(sections.get(src) for src in sources)
+        if not filled and key != "overview":
+            continue
+        text = line
+        if key == "overview" and lens:
+            text = f"Overview through a {lens}: what kind of hill this is and who it suits"
+        beats.append(text)
         if len(beats) >= beat_cap:
             break
+    if not beats:
+        beats = [line for _key, line, _src in STORY_PARTS[: max(1, beat_cap)]]
     return beats[:beat_cap]
 
 
@@ -339,14 +414,16 @@ def _narrative_sources_for_beat(beat: str) -> tuple[str, tuple[str, ...]]:
         ("terrain", ("terrain", "how the mountain", "linked hill", "day on snow", "park", "lesson")),
         ("night_riding", ("night rid", "night ski", "lit trail", "after dark")),
         ("access", ("access", "parking", "from town", "from the airport", "drive from", "shuttle", "bus")),
+        ("stay", ("where to stay", "lodging", "hotel", "lodge", "condo", "where people eat", "cafeteria", "stay")),
         ("lodging", ("where to stay", "lodging", "hotel", "lodge", "condo", "where people eat", "cafeteria")),
         ("season", ("season run", "opens and close", "snowmaking")),
     )
     for key, needles in fuzzy:
         if any(n in beat_l for n in needles):
-            for cand_key, _line, sources in NARRATIVE_BEATS:
-                if cand_key == key:
-                    return key, sources
+            mapped = "stay" if key in {"lodging", "season"} else key
+            for cand_key, _line, sources in STORY_PARTS:
+                if cand_key == mapped or cand_key == key:
+                    return cand_key, sources
     return "", ()
 
 
@@ -360,9 +437,10 @@ def blocks_for_beat(beat: str, brief: str, notes: list[dict[str, Any]]) -> list[
         texts.extend(sections.get(src) or [])
     # Parks and daytime scene lines ride with terrain; night-only lines stay on night_riding.
     if matched_key == "terrain":
+        extra_scene: list[str] = []
         for line in sections.get("scene") or []:
-            if not _NIGHT_LINE.search(line):
-                texts.append(line)
+            extra_scene.append(line)
+        texts.extend(extra_scene)
     if matched_key == "night_riding":
         texts = [line for line in texts if _NIGHT_LINE.search(line)]
     if not texts:

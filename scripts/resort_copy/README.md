@@ -36,9 +36,9 @@ python -m resort_copy.url_refs --sheet scripts/resort_copy/data/active_us_ski_ar
 # - data/china_ski_resorts.jsonl (Huaxue resort pages + SnowGuide CN + ski-ski-ski China.html)
 # - data/canada_ski_resorts.jsonl (ski-ski-ski Western/Eastern Canada province lists)
 ```
-2. **Outline**: narrative beats capped to the print paragraph budget (overview → history → terrain → night riding → access/parking → lodging), not a topic checklist. Day-ticket prices are not outline beats.
-3. **Write**: one paragraph per beat, third person, no em-dash asides, through-line handoffs. Append a short evergreen `Tickets and passes` note (price band + pass names — no exact dollar amounts).
-4. **Critique**: unsupported claims and clichés (no new facts).
+2. **Outline**: LLM outline from notes on a fixed 5-part arc (overview → history → terrain → access → stay). A visitor angle frames the opening: small hills rotate local family / after-work / first-timer; medium is a student skier; large is a destination trip. Day-ticket prices are not outline beats.
+3. **Write**: third person through that angle. Small plates merge parts into 2–3 paragraphs. Duplicate sentences are stripped in code. Append an evergreen `Tickets and passes` note (price band + pass names — no exact dollar amounts).
+4. **Critique + verify**: unsupported claims and clichés, then a third LLM pass that checks each claim against the notes JSON.
 5. **Edit / extend**: apply fixes, fit the print layout, add notes-only material if short.
 
 For the OpenRouter Qwen writer run, keep this search path local (SearXNG + fetch). Only LLM calls should hit OpenRouter — thin search still burns paid tokens on empty notes.
