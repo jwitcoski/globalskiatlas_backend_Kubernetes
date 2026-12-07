@@ -949,8 +949,9 @@ class BriefTests(unittest.TestCase):
             {"topic": "access", "text": "Thirty minutes from downtown Salt Lake City."},
         ]
         aside = tickets_passes_aside(notes, {"pass_products": [{"value": "Ikon"}]}, as_of="Nov 30, 2026")
-        self.assertIn("Tickets and passes (as of Nov 30, 2026)", aside)
-        self.assertIn("$72", aside)
+        self.assertIn("Tickets and passes", aside)
+        self.assertNotIn("$72", aside)
+        self.assertIn("$$", aside)
         self.assertIn("Ikon", aside)
         body = "Brighton sits up Big Cottonwood Canyon. You can drive from the airport in under an hour — if traffic is light."
         critique = deterministic_critique(body, notes, name="Brighton Resort", tier="medium")
@@ -959,8 +960,8 @@ class BriefTests(unittest.TestCase):
         final = attach_tickets_aside(
             body, notes, {"pass_products": [{"value": "Ikon"}]}, as_of="Nov 30, 2026"
         )
-        self.assertIn("Tickets and passes (as of Nov 30, 2026)", final)
-        self.assertIn("$72", final)
+        self.assertIn("Tickets and passes", final)
+        self.assertNotIn("$72", final)
         self.assertTrue(final.rstrip().endswith(aside.rstrip()))
 
 

@@ -351,11 +351,22 @@ def apply_grounded_sanity(
 _KP_TO_FACT_CLEAR = {
     "owner": ("owner",),
     "drive": ("drive",),
-    "lift_ticket": ("lift_ticket_raw", "price_band"),
-    "weekend_ticket": ("weekend_ticket_raw", "price_band"),
+    "lift_ticket": ("lift_ticket_raw", "lift_ticket_amount", "lift_ticket_usd", "lift_ticket_currency"),
+    "weekend_ticket": ("weekend_ticket_raw",),
     "night_ticket": ("night_ticket_raw",),
-    "season_pass": ("season_pass_raw", "price_band"),
+    "season_pass": ("season_pass_raw",),
 }
+
+# Exact dollar fields are harvest-only; publish always REMOVEs them so facts stay evergreen.
+_EVERGREEN_PRICE_CLEARS = (
+    "lift_ticket_raw",
+    "weekend_ticket_raw",
+    "night_ticket_raw",
+    "season_pass_raw",
+    "lift_ticket_amount",
+    "lift_ticket_usd",
+    "lift_ticket_currency",
+)
 
 
 def _clear_fields_from_sanity(
@@ -373,17 +384,15 @@ def _clear_fields_from_sanity(
         for column in _KP_TO_FACT_CLEAR.get(field, (field,)):
             if column not in clears:
                 clears.append(column)
-    # Race/program lines in notes (never promoted to key_points) still left stale $$$ / racer pass.
+    for column in _EVERGREEN_PRICE_CLEARS:
+        if column not in clears:
+            clears.append(column)
+    # Race/program lines in notes (never promoted to key_points) still left a stale $$$ band.
     had_race_note = any(
         is_program_or_race_price(str(note.get("text") or "")) for note in (notes or []) if isinstance(note, dict)
     )
-    if filters.get("price_band") is None and (
-        had_race_note
-        or any(c == "price_band" or c.endswith("_ticket_raw") or c == "season_pass_raw" for c in clears)
-    ):
-        for column in ("price_band", "season_pass_raw"):
-            if column not in clears:
-                clears.append(column)
+    if filters.get("price_band") is None and had_race_note and "price_band" not in clears:
+        clears.append("price_band")
     return clears
 
 

@@ -71,8 +71,9 @@ class FactsDdbTests(unittest.TestCase):
         self.assertEqual(item["night_skiing"], {"BOOL": True})
         self.assertEqual(item["snowtubing"], {"BOOL": False})
         self.assertNotIn("childcare", item)
-        self.assertEqual(item["lift_ticket_raw"], {"S": "$34.00 CAD (day)"})
-        self.assertNotIn("passes", item)
+        self.assertNotIn("lift_ticket_raw", item)
+        self.assertNotIn("lift_ticket_usd", item)
+        self.assertEqual(item.get("price_band"), {"S": "$"})
         self.assertEqual(item["other_passes"], {"SS": ["Camelbeach Season Passes"]})
 
     def test_harvest_skips_a_wiki_locked_cell(self) -> None:

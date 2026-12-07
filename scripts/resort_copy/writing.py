@@ -46,9 +46,9 @@ _STYLE = (
 )
 
 _TICKETS_ASIDE_RULE = (
-    "Do not put advance or window day-ticket prices in the body paragraphs. "
-    "Those belong only in a short Tickets and passes note with an as-of date after the article. "
-    "A pass name may appear in the body when lodging discounts or lift access depend on it. "
+    "Do not put exact dollar, euro, or pound ticket prices in the body or the tickets note. "
+    "Prices go stale; use only a price band generality ($, $$, $$$, $$$$) when NOTES support one. "
+    "Pass product names may appear when lodging discounts or lift access depend on them. "
 )
 
 _STORY_ORDER_RULE = (
@@ -79,18 +79,30 @@ def tickets_passes_aside(
     *,
     as_of: str | None = None,
 ) -> str:
-    """Short dated note for day tickets and mega-pass products; kept out of body prose."""
-    from datetime import datetime, timezone
+    """Short evergreen note: price band + mega-pass names. No exact dollar amounts."""
+    from .filters import is_program_or_race_price, price_band_generality, resort_price
 
-    when = as_of or datetime.now(timezone.utc).strftime("%b %d, %Y")
     bits: list[str] = []
     seen: set[str] = set()
+    band, _shown = resort_price(key_points, notes)
+    generality = price_band_generality(band)
+    if generality:
+        bits.append(f"Typical day tickets are {generality}")
+        seen.add(generality.lower())
     for note in notes:
         topic = str(note.get("topic") or "").lower()
         text = str(note.get("text") or "").strip()
         if not text:
             continue
-        if topic in _PRICE_NOTE_TOPIC or "$" in text or _PASS_PRODUCT_RE.search(text):
+        # Keep pass membership lines; drop exact currency amounts.
+        if re.search(r"[$€£¥]|\b(?:usd|eur|cad|gbp)\s?\d|\d[\d,]*\s?(?:usd|eur|cad|gbp)\b", text, re.I):
+            if not _PASS_PRODUCT_RE.search(text):
+                continue
+        if is_program_or_race_price(text):
+            continue
+        if topic in _PRICE_NOTE_TOPIC or _PASS_PRODUCT_RE.search(text):
+            if topic in {"price", "prices"} and not _PASS_PRODUCT_RE.search(text):
+                continue
             key = re.sub(r"\s+", " ", text.lower())[:160]
             if key in seen:
                 continue
@@ -104,17 +116,13 @@ def tickets_passes_aside(
             if value and value.lower() not in seen:
                 seen.add(value.lower())
                 bits.append(f"Multi-mountain pass: {value}")
-        season = key_points.get("season_pass")
-        if isinstance(season, dict):
-            text = str(season.get("value") or season.get("text") or "").strip()
-            if text and text.lower() not in seen:
-                bits.append(text.rstrip("."))
     if not bits:
         return ""
     body = ". ".join(bits[:6])
     if not body.endswith("."):
         body += "."
-    return f"Tickets and passes (as of {when})\n{body}"
+    _ = as_of  # kept for call-site compatibility; evergreen note is not dated
+    return f"Tickets and passes\n{body}"
 
 
 def attach_tickets_aside(
@@ -129,7 +137,7 @@ def attach_tickets_aside(
     if not aside:
         return (prose or "").rstrip()
     body = re.sub(
-        r"\n*Tickets and passes\s*\(as of [^)]+\)\s*\n.*\Z",
+        r"\n*Tickets and passes(?:\s*\(as of [^)]+\))?\s*\n.*\Z",
         "",
         (prose or "").rstrip(),
         flags=re.IGNORECASE | re.DOTALL,
@@ -214,10 +222,10 @@ def _reader_fixes(draft: str, notes: list[dict[str, Any]], name: str = "") -> li
         fixes.append("The page title is the resort name. Rewrite the opening so it does not start with that name.")
     if re.search(r"\b(18|19|20)\d{2}\b", blob) and not re.search(r"\b(18|19|20)\d{2}\b", draft):
         fixes.append("Put the opening year from NOTES back into the paragraph.")
-    if re.search(r"day pass|lift ticket|\$|cad\s?\d|€\s?\d", blob, re.IGNORECASE) and not re.search(
-        r"\d|\$|cad|€|£|day pass|ticket", draft, re.IGNORECASE
+    if re.search(r"\b(?:budget-friendly|mid-range|premium)\b.*ticket|day tickets? typically|price band|\b\${1,4}\b", blob, re.IGNORECASE) and not re.search(
+        r"budget-friendly|mid-range|premium|\b\${1,4}\b|day ticket", draft, re.IGNORECASE
     ):
-        fixes.append("Include the day-pass or ticket price from NOTES. Use the number, not a cheapest ranking.")
+        fixes.append("If NOTES give a price band ($, $$, $$$, $$$$), mention that generality — not an exact dollar amount.")
     if re.search(r"minutes|km from|kilomet|drive from|airport|southwest", blob, re.IGNORECASE) and not re.search(
         r"minutes|\bkm\b|kilomet|drive|airport|southwest", draft_l
     ):

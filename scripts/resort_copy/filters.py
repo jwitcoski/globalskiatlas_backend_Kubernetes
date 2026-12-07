@@ -617,6 +617,20 @@ def price_band(usd: float) -> str:
     return "$$$$"
 
 
+_BAND_GENERALITY = {
+    "$": "budget-friendly day tickets ($)",
+    "$$": "mid-range day tickets ($$)",
+    "$$$": "upper mid-range day tickets ($$$)",
+    "$$$$": "premium day tickets ($$$$)",
+}
+
+
+def price_band_generality(band: str | None) -> str:
+    """Evergreen wording for a harvested band. Exact dollar amounts go stale; bands do not."""
+    text = _BAND_GENERALITY.get(str(band or "").strip())
+    return text or ""
+
+
 def _price_cite(
     key_points: dict[str, Any] | None,
     notes: list[dict[str, Any]] | None = None,
@@ -645,8 +659,9 @@ def _price_cite(
             continue
         parsed = day_price_usd(text)
         if parsed:
-            usd, shown = parsed
-            return price_band(usd), f"{shown} (${usd:.0f})", cites
+            usd, _shown = parsed
+            band = price_band(usd)
+            return band, price_band_generality(band) or f"day ticket band {band}", cites
     return None, "", []
 
 

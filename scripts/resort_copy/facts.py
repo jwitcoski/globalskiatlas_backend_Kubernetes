@@ -19,6 +19,7 @@ from .filters import (
     is_program_or_race_price,
     parse_native_day_price,
     price_band,
+    price_band_generality,
     profile_source_allowed,
     resort_passes,
 )
@@ -186,10 +187,13 @@ def fact_row(
     if isinstance(filters.get("sources"), dict):
         for field, item in filters["sources"].items():
             if isinstance(item, dict) and (item.get("url") or item.get("kind")):
+                shown = str((filters.get("evidence") or {}).get(field) or "")
+                if field == "price_band" and band:
+                    shown = price_band_generality(str(band)) or shown
                 sources[field] = {
                     "kind": str(item.get("kind") or "unknown"),
                     "url": str(item.get("url") or ""),
-                    "value_shown": str((filters.get("evidence") or {}).get(field) or ""),
+                    "value_shown": shown,
                 }
 
     cited = _cite(key_points.get("website") if isinstance(key_points.get("website"), dict) else None, official_host)
@@ -199,10 +203,11 @@ def fact_row(
         pass_cite = _cite(_point(key_points, "pass_affiliation"), official_host)
         if pass_cite:
             sources.setdefault("passes", pass_cite)
-    if lift_raw:
+    if band and lift:
         ticket_cite = _cite(lift, official_host)
         if ticket_cite:
-            sources.setdefault("lift_ticket_raw", ticket_cite)
+            ticket_cite = dict(ticket_cite)
+            ticket_cite["value_shown"] = price_band_generality(str(band)) or ticket_cite.get("value_shown") or ""
             sources.setdefault("price_band", ticket_cite)
 
     for field in _TEXT_FIELDS:
@@ -253,15 +258,9 @@ def fact_row(
     if isinstance(notes, list) and notes:
         note_chars = sum(len(str(item.get("text") or "")) for item in notes if isinstance(item, dict))
 
-    tickets: dict[str, str | None] = {}
-    for src, dest in _TICKET_RAW:
-        raw = _text_or_none(_point_text(key_points.get(src)))
-        if raw and is_program_or_race_price(raw):
-            raw = None
-        tickets[dest] = raw
-        cited_ticket = _cite(_point(key_points, src), official_host)
-        if tickets[dest] and cited_ticket:
-            sources.setdefault(dest, cited_ticket)
+    # Do not publish exact ticket/pass dollar strings — they go stale every season.
+    for _src, dest in _TICKET_RAW:
+        sources.pop(dest, None)
 
     def _trusted_profile(field: str) -> str | None:
         point = _point(key_points, field)
@@ -295,12 +294,14 @@ def fact_row(
         "visit_type": _text_or_none(_point_text(key_points.get("visit_type"))),
         "famous_for": _text_or_none(_point_text(key_points.get("famous_for"))),
         "on_hill_lodge": _text_or_none(_point_text(key_points.get("on_hill_lodge"))),
-        "lift_ticket_raw": lift_raw,
-        "lift_ticket_amount": parsed["amount"] if parsed else None,
-        "lift_ticket_currency": parsed["currency"] if parsed else None,
-        "lift_ticket_usd": usd,
+        "lift_ticket_raw": None,
+        "lift_ticket_amount": None,
+        "lift_ticket_currency": None,
+        "lift_ticket_usd": None,
+        "weekend_ticket_raw": None,
+        "night_ticket_raw": None,
+        "season_pass_raw": None,
         "price_band": band,
-        **tickets,
         **amenities,
         "drive": _trusted_profile("drive"),
         "parking": _text_or_none(_point_text(key_points.get("parking"))),

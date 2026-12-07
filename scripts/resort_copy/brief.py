@@ -226,9 +226,18 @@ def inject_fact_notes(
                 "snippet_ids": ids,
             }
         )
-    ticket = _point_text(key_points.get("lift_ticket")) or _point_text(key_points.get("weekend_ticket"))
-    if ticket and re.search(r"[$€£¥]|\b(?:usd|eur|cad)\b|\d", ticket, re.I) and "lift ticket" not in blob:
-        out.append({"topic": "price", "text": ticket, "snippet_ids": []})
+    from .filters import price_band_generality, resort_price
+
+    band, _ = resort_price(key_points, out)
+    generality = price_band_generality(band)
+    if generality and generality.lower() not in blob and "day ticket" not in blob:
+        out.append(
+            {
+                "topic": "price",
+                "text": f"Typical day tickets are {generality}.",
+                "snippet_ids": [],
+            }
+        )
     return out
 
 

@@ -37,7 +37,7 @@ python -m resort_copy.url_refs --sheet scripts/resort_copy/data/active_us_ski_ar
 # - data/canada_ski_resorts.jsonl (ski-ski-ski Western/Eastern Canada province lists)
 ```
 2. **Outline**: narrative beats capped to the print paragraph budget (overview → history → terrain → night riding → access/parking → lodging), not a topic checklist. Day-ticket prices are not outline beats.
-3. **Write**: one paragraph per beat, third person, no em-dash asides, through-line handoffs. Append a short `Tickets and passes (as of …)` note after the article.
+3. **Write**: one paragraph per beat, third person, no em-dash asides, through-line handoffs. Append a short evergreen `Tickets and passes` note (price band + pass names — no exact dollar amounts).
 4. **Critique**: unsupported claims and clichés (no new facts).
 5. **Edit / extend**: apply fixes, fit the print layout, add notes-only material if short.
 
