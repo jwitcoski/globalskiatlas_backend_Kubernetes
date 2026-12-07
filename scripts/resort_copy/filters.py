@@ -268,6 +268,21 @@ def classify_source(urls: list[str], official_host: str) -> dict[str, str]:
     return {"kind": "unknown", "url": ""}
 
 
+# owner / drive must come from a trustworthy host — not Indy news or state directories.
+_PROFILE_SOURCE_OK = frozenset({"official", "wikipedia"})
+
+
+def profile_source_allowed(
+    urls: list[str] | None,
+    *,
+    official_host: str = "",
+    kinds: frozenset[str] = _PROFILE_SOURCE_OK,
+) -> bool:
+    """True when at least one URL classifies as an allowed profile source kind."""
+    cited = classify_source([str(u) for u in (urls or []) if u], official_host or "")
+    return cited.get("kind") in kinds
+
+
 def _evidence_bits(
     notes: list[dict[str, Any]],
     snippets: list[dict[str, Any]],
@@ -518,9 +533,23 @@ def _amount(token: str) -> float | None:
         return None
 
 
+_PROGRAM_PRICE = re.compile(
+    r"\b(?:racer|race\s*night|racing|lesson|clinic|camp|program|membership only|"
+    r"pass holders?|season[- ]pass holders?)\b",
+    re.IGNORECASE,
+)
+
+
+def is_program_or_race_price(text: str) -> bool:
+    """True for race/clinic/holder-only prices that must not set the day-ticket band."""
+    return bool(_PROGRAM_PRICE.search(text or ""))
+
+
 def parse_native_day_price(text: str) -> dict[str, Any] | None:
     """Adult day price in the sourced currency. USD is derived; the matched text is unchanged."""
     if not text or re.search(r"per night|/night|\ba night\b", text, re.IGNORECASE):
+        return None
+    if is_program_or_race_price(text):
         return None
     if re.search(r"season pass|membership", text, re.IGNORECASE) and not re.search(
         r"day ticket|day pass|lift ticket|daily", text, re.IGNORECASE
@@ -605,7 +634,14 @@ def _price_cite(
         if note.get("topic") == "price" or re.search(r"day pass|lift ticket|day ticket", text, re.I):
             texts.append((text, _urls_from_ids(note.get("snippet_ids"), index)))
     for text, cites in texts:
+        if is_program_or_race_price(text):
+            continue
         if not re.search(r"\b(?:day|daily|adult|lift|tickets?)\b", text, re.IGNORECASE):
+            continue
+        # Season / racer lines sometimes still say "tickets" — require a day cue.
+        if re.search(r"season pass|per racer|race\s*night", text, re.IGNORECASE) and not re.search(
+            r"\b(?:day|daily|weekend|window)\b", text, re.IGNORECASE
+        ):
             continue
         parsed = day_price_usd(text)
         if parsed:

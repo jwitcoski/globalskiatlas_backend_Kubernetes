@@ -110,6 +110,24 @@ class FactsDdbTests(unittest.TestCase):
         self.assertTrue(all("Item" not in call for call in client.calls))
         self.assertEqual(client.calls[0]["Key"]["winterSportsId"], {"S": "1"})
 
+    def test_scrub_clears_unlocked_bad_cells(self) -> None:
+        client = _Client()
+        outcome = apply_ai_row(
+            client,
+            {
+                "winter_sports_id": "450395267",
+                "page_id": "granite-gorge-ski-area-new-hampshire",
+                "night_skiing": True,
+                "_clear_fields": ["owner", "price_band", "season_pass_raw"],
+            },
+        )
+        self.assertEqual(outcome["owner"], "cleared")
+        self.assertEqual(outcome["price_band"], "cleared")
+        self.assertEqual(outcome["season_pass_raw"], "cleared")
+        self.assertEqual(outcome["night_skiing"], "written")
+        removes = [c for c in client.calls if str(c.get("UpdateExpression", "")).startswith("REMOVE")]
+        self.assertEqual(len(removes), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

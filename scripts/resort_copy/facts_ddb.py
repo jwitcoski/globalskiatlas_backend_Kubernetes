@@ -155,8 +155,36 @@ def _resort_id(row: dict[str, Any]) -> str:
     return str(row.get("winter_sports_id") or row.get("winterSportsId") or "").strip()
 
 
+def _clear_unlocked_cell(
+    client: Any,
+    *,
+    table_name: str,
+    resort_id: str,
+    column: str,
+) -> str:
+    """Remove an unlocked harvested cell (and its provenance). Locked cells stay."""
+    try:
+        client.update_item(
+            TableName=table_name,
+            Key={"winterSportsId": {"S": resort_id}},
+            UpdateExpression="REMOVE #v, #src, #kind, #url, #ev, #at",
+            ConditionExpression="attribute_not_exists(#lock) OR #lock = :unlocked",
+            ExpressionAttributeNames=_names(column),
+            ExpressionAttributeValues={":unlocked": {"BOOL": False}},
+        )
+        return "cleared"
+    except Exception as exc:
+        if _locked_error(exc):
+            return "kept_user_value"
+        raise
+
+
 def apply_ai_row(client: Any, row: dict[str, Any], *, table_name: str = TABLE_NAME) -> dict[str, str]:
-    """Write harvested values. Locked wiki cells are left alone."""
+    """Write harvested values. Locked wiki cells are left alone.
+
+    ``_clear_fields`` (set by publish scrub) removes unlocked bad cells so
+    third-party owner/drive and race-price bands do not stick in Dynamo.
+    """
     resort_id = _resort_id(row)
     if not resort_id:
         raise ValueError("winterSportsId is required")
@@ -164,6 +192,16 @@ def apply_ai_row(client: Any, row: dict[str, Any], *, table_name: str = TABLE_NA
     stamp = _now()
     _touch_identity(client, row, table_name=table_name, stamp=stamp)
     _write_ops(client, row, table_name=table_name, stamp=stamp)
+    allowed = set(wiki_columns())
+    for column in row.get("_clear_fields") or []:
+        name = str(column).strip()
+        if name not in allowed:
+            continue
+        if row.get(name) is not None:
+            continue  # a fresh value below will overwrite instead
+        outcome[name] = _clear_unlocked_cell(
+            client, table_name=table_name, resort_id=resort_id, column=name
+        )
     for column in wiki_columns():
         encoded = _ddb_value(column, row.get(column))
         if encoded is None:

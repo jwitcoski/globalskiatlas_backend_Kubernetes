@@ -16,8 +16,10 @@ from .filters import (
     FILTERS_PATH,
     _point_text,
     classify_source,
+    is_program_or_race_price,
     parse_native_day_price,
     price_band,
+    profile_source_allowed,
     resort_passes,
 )
 from .pass_chips import (
@@ -171,6 +173,9 @@ def fact_row(
 
     lift = _point(key_points, "lift_ticket")
     lift_raw = _text_or_none(_point_text(lift))
+    if lift_raw and is_program_or_race_price(lift_raw):
+        lift_raw = None
+        lift = None
     parsed = parse_native_day_price(lift_raw or "") if lift_raw else None
     usd = parsed["usd"] if parsed else None
     band = filters.get("price_band")
@@ -201,6 +206,8 @@ def fact_row(
             sources.setdefault("price_band", ticket_cite)
 
     for field in _TEXT_FIELDS:
+        if field in {"owner", "drive"}:
+            continue  # only after profile_source_allowed below
         cited_field = _cite(_point(key_points, field), official_host)
         if cited_field:
             sources[field] = cited_field
@@ -248,10 +255,27 @@ def fact_row(
 
     tickets: dict[str, str | None] = {}
     for src, dest in _TICKET_RAW:
-        tickets[dest] = _text_or_none(_point_text(key_points.get(src)))
+        raw = _text_or_none(_point_text(key_points.get(src)))
+        if raw and is_program_or_race_price(raw):
+            raw = None
+        tickets[dest] = raw
         cited_ticket = _cite(_point(key_points, src), official_host)
         if tickets[dest] and cited_ticket:
             sources.setdefault(dest, cited_ticket)
+
+    def _trusted_profile(field: str) -> str | None:
+        point = _point(key_points, field)
+        text = _text_or_none(_point_text(point))
+        if not text:
+            return None
+        urls = list((point or {}).get("sources") or []) if isinstance(point, dict) else []
+        if not profile_source_allowed(urls, official_host=official_host or ""):
+            sources.pop(field, None)
+            return None
+        cited_field = _cite(point, official_host)
+        if cited_field:
+            sources[field] = cited_field
+        return text
 
     row: dict[str, Any] = {
         "winter_sports_id": winter_sports_id,
@@ -263,7 +287,7 @@ def fact_row(
         "website": website,
         "passes": passes,
         "other_passes": other_passes,
-        "owner": _text_or_none(_point_text(key_points.get("owner"))),
+        "owner": _trusted_profile("owner"),
         "operator_group": _text_or_none(_point_text(key_points.get("operator_group"))),
         "operator_status": _text_or_none(_point_text(key_points.get("operator_status"))),
         "year_started": _year(_point_text(key_points.get("year_started"))),
@@ -278,7 +302,7 @@ def fact_row(
         "price_band": band,
         **tickets,
         **amenities,
-        "drive": _text_or_none(_point_text(key_points.get("drive"))),
+        "drive": _trusted_profile("drive"),
         "parking": _text_or_none(_point_text(key_points.get("parking"))),
         "season_open": _text_or_none(_point_text(key_points.get("season_open"))),
         "season_close": _text_or_none(_point_text(key_points.get("season_close"))),

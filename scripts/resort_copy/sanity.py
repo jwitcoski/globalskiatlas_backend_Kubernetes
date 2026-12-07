@@ -203,8 +203,15 @@ def note_is_contaminated(note: dict[str, Any] | str, card: dict[str, Any]) -> li
     return reasons
 
 
-def scrub_key_points(key_points: dict[str, Any], card: dict[str, Any]) -> list[str]:
+def scrub_key_points(
+    key_points: dict[str, Any],
+    card: dict[str, Any],
+    *,
+    official_host: str = "",
+) -> list[str]:
     """Clear owner/drive/pass fields that fail grounded checks. Mutates key_points."""
+    from .filters import is_program_or_race_price, profile_source_allowed
+
     dropped: list[str] = []
     roster = list(card.get("passes") or [])
 
@@ -213,22 +220,38 @@ def scrub_key_points(key_points: dict[str, Any], card: dict[str, Any]) -> list[s
             key_points.pop(field, None)
             dropped.append(f"{field}: {reason}")
 
+    def point_text(point: Any) -> str:
+        if isinstance(point, dict):
+            return str(point.get("value") or point.get("text") or "")
+        return str(point or "")
+
+    def point_urls(point: Any) -> list[str]:
+        if not isinstance(point, dict):
+            return []
+        return [str(u) for u in (point.get("sources") or []) if u]
+
     for field in ("owner", "drive", "access", "setting"):
         point = key_points.get(field)
-        text = ""
-        if isinstance(point, dict):
-            text = str(point.get("value") or point.get("text") or "")
-        elif point:
-            text = str(point)
+        text = point_text(point)
         if not text:
             continue
         reasons = geo_conflicts(text, card) + pass_conflicts(text, card)
+        if field in {"owner", "drive"} and not profile_source_allowed(
+            point_urls(point), official_host=official_host
+        ):
+            reasons.append("source is not official site or Wikipedia")
         if _PICO_KILLINGTON_BOILERPLATE.search(text) and "killington" not in _norm_place(
             str(card.get("name") or "")
         ) and "pico" not in _norm_place(str(card.get("name") or "")):
             reasons.append("Killington/Pico ownership boilerplate")
         if reasons:
             clear_field(field, reasons[0])
+
+    for field in ("lift_ticket", "weekend_ticket", "night_ticket", "season_pass"):
+        point = key_points.get(field)
+        text = point_text(point)
+        if text and is_program_or_race_price(text):
+            clear_field(field, "race/program price is not a public day or season rate")
 
     if roster:
         key_points["pass_affiliation"] = {
@@ -300,8 +323,11 @@ def apply_grounded_sanity(
     winter_sports_id: str | None = None,
     latitude: float | None = None,
     longitude: float | None = None,
+    official_host: str = "",
 ) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, Any]]:
     """Scrub notes + key_points. Returns notes, key_points, sanity report."""
+    from .filters import _host, _point_text
+
     card = ground_truth_card(
         name=name,
         state=state,
@@ -310,8 +336,9 @@ def apply_grounded_sanity(
         latitude=latitude,
         longitude=longitude,
     )
+    host = official_host or _host(_point_text(key_points.get("website")) or "")
     cleaned_notes, dropped_notes = scrub_notes(notes, card)
-    dropped_fields = scrub_key_points(key_points, card)
+    dropped_fields = scrub_key_points(key_points, card, official_host=host)
     report = {
         "checker": "grounded",
         "ground_truth": card,
@@ -319,6 +346,116 @@ def apply_grounded_sanity(
         "dropped_fields": dropped_fields,
     }
     return cleaned_notes, key_points, report
+
+
+_KP_TO_FACT_CLEAR = {
+    "owner": ("owner",),
+    "drive": ("drive",),
+    "lift_ticket": ("lift_ticket_raw", "price_band"),
+    "weekend_ticket": ("weekend_ticket_raw", "price_band"),
+    "night_ticket": ("night_ticket_raw",),
+    "season_pass": ("season_pass_raw", "price_band"),
+}
+
+
+def _clear_fields_from_sanity(
+    report: dict[str, Any],
+    filters: dict[str, Any],
+    *,
+    notes: list[dict[str, Any]] | None = None,
+) -> list[str]:
+    """Map scrubbed key-point names to Dynamo fact columns that should be REMOVEd."""
+    from .filters import is_program_or_race_price
+
+    clears: list[str] = []
+    for item in report.get("dropped_fields") or []:
+        field = str(item).split(":", 1)[0].strip()
+        for column in _KP_TO_FACT_CLEAR.get(field, (field,)):
+            if column not in clears:
+                clears.append(column)
+    # Race/program lines in notes (never promoted to key_points) still left stale $$$ / racer pass.
+    had_race_note = any(
+        is_program_or_race_price(str(note.get("text") or "")) for note in (notes or []) if isinstance(note, dict)
+    )
+    if filters.get("price_band") is None and (
+        had_race_note
+        or any(c == "price_band" or c.endswith("_ticket_raw") or c == "season_pass_raw" for c in clears)
+    ):
+        for column in ("price_band", "season_pass_raw"):
+            if column not in clears:
+                clears.append(column)
+    return clears
+
+
+def scrub_publish_row(row: dict[str, Any]) -> dict[str, Any]:
+    """Mutate one jsonl row before Dynamo publish: geo/pass/price/source scrub + filter rebuild."""
+    from .filters import filter_row
+    from .pass_chips import PASS_COLUMNS, PASS_LABELS, reload_catalog
+    from .pass_lists import apply_overlay
+
+    reload_catalog()
+    if row.get("pageKind") in {"state", "country"} or row.get("kind") == "region_overview":
+        return row
+
+    label = str(row.get("resort_label") or "")
+    parts = [p.strip() for p in label.split(",") if p.strip()]
+    name = parts[0] if parts else str(row.get("name") or "")
+    state = str(row.get("state") or (parts[1] if len(parts) > 1 else "") or "")
+    country = str(row.get("country") or (parts[2] if len(parts) > 2 else "") or "")
+    wid = str(row.get("winterSportsId") or "")
+    key_points = dict(row.get("key_points") or {})
+    notes = list(row.get("notes") or [])
+    notes, key_points, report = apply_grounded_sanity(
+        notes=notes,
+        key_points=key_points,
+        name=name,
+        state=state,
+        country=country,
+        winter_sports_id=wid or None,
+    )
+    row["notes"] = notes
+    row["key_points"] = key_points
+    row["sanity"] = report
+
+    card = report.get("ground_truth") or ground_truth_card(
+        name=name, state=state, country=country, winter_sports_id=wid or None
+    )
+    for field in ("final", "contentMarkdown"):
+        text = row.get(field)
+        if not isinstance(text, str) or not text.strip():
+            continue
+        critique = grounded_critique(text, card)
+        bad = {s.strip() for s in (critique.get("unsupported") or []) if str(s).strip()}
+        if not bad:
+            continue
+        kept_paras: list[str] = []
+        for para in text.split("\n\n"):
+            sents = [
+                sentence
+                for sentence in re.split(r"(?<=[.!?])\s+", para)
+                if sentence.strip() and sentence.strip() not in bad
+            ]
+            if sents:
+                kept_paras.append(" ".join(sents))
+        row[field] = "\n\n".join(kept_paras).strip()
+
+    filters = filter_row(
+        resort=label or name,
+        tier=row.get("tier"),
+        country=country or None,
+        state=state or None,
+        winter_sports_id=wid or None,
+        page_id=row.get("pageId"),
+        notes=notes,
+        snippets=row.get("snippets") or [],
+        key_points=key_points,
+    )
+    if wid:
+        apply_overlay(filters, wid)
+        filters["passes"] = [PASS_LABELS[k] for k in PASS_COLUMNS if filters.get(k) is True]
+    row["filters"] = filters
+    row["_clear_fields"] = _clear_fields_from_sanity(report, filters, notes=notes)
+    return row
 
 
 def outside_llm_critique(

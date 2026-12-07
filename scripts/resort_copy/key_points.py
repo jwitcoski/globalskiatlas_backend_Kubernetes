@@ -277,8 +277,15 @@ def _from_snippet(snippet: dict[str, Any], value: str) -> dict[str, Any]:
     }
 
 
-def _harvest_key_points(snippets: list[dict[str, Any]]) -> dict[str, Any]:
+def _harvest_key_points(
+    snippets: list[dict[str, Any]],
+    *,
+    name: str = "",
+    official_host: str = "",
+) -> dict[str, Any]:
     """Pull comparable fields straight from snippet text. Missing stays missing."""
+    from .filters import is_program_or_race_price, profile_source_allowed
+
     found: dict[str, Any] = {"pass_products": [], "audience": []}
     for snippet in snippets:
         text = _snippet_text(snippet)
@@ -294,7 +301,12 @@ def _harvest_key_points(snippets: list[dict[str, Any]]) -> dict[str, Any]:
                 found["operator_group"] = _from_snippet(snippet, label)
         if "operator_group" not in found and re.search(r"independently (owned|operated)", low):
             found["operator_group"] = _from_snippet(snippet, "independent")
-        if "owner" not in found:
+        snippet_url = str(snippet.get("url") or "")
+        host = _host(snippet_url)
+        profile_ok = profile_source_allowed([snippet_url], official_host=official_host) or (
+            bool(host) and bool(name) and _host_matches_resort(host, snippet_url, name)
+        )
+        if "owner" not in found and profile_ok:
             owner = re.search(r"(?:owned|operated) by ([A-Z][^.]{2,80})", text)
             if owner:
                 found["owner"] = _from_snippet(snippet, re.sub(r"\s+", " ", owner.group(1)).strip(" ."))
@@ -318,10 +330,12 @@ def _harvest_key_points(snippets: list[dict[str, Any]]) -> dict[str, Any]:
         ):
             if field in found or _LISTICLE.search(f"{snippet.get('title') or ''} {snippet.get('url') or ''}".lower()):
                 continue
+            if is_program_or_race_price(text):
+                continue
             price = _price_in(text, label)
             if price:
                 found[field] = _from_snippet(snippet, price)
-        if "drive" not in found:
+        if "drive" not in found and profile_ok:
             drive = re.search(
                 r"\d+\s*(?:minute|min|km|kilometre|kilometer|mile)s?\s+"
                 r"(?:from|north of|south of|east of|west of|outside|"
@@ -420,10 +434,20 @@ def assemble_key_points(
     name: str,
 ) -> dict[str, Any]:
     """Facts OSM does not store. Each value keeps the snippet it came from."""
+    from .filters import is_program_or_race_price, profile_source_allowed
+
     points: dict[str, Any] = {field: None for field in _KEY_POINT_FIELDS}
     points["social"] = _social_links(snippets, name)
     points["pass_products"] = []
     points["audience"] = []
+    official_host = _host(str((raw_points.get("website") or {}).get("value") or raw_points.get("website") or ""))
+    if not official_host:
+        for snippet in snippets:
+            url = str(snippet.get("url") or "")
+            host = _host(url)
+            if host and _host_matches_resort(host, url, name):
+                official_host = host
+                break
 
     def cited_blob(ids: list[str]) -> str:
         return " ".join(
@@ -446,12 +470,22 @@ def assemble_key_points(
         if not isinstance(ids, list):
             ids = []
         ids = [str(x).strip() for x in ids if str(x).strip()]
-        text = str(item.get("text") or "")
+        text = str(item.get("text") or item.get("value") or "")
+        urls = [str(u) for u in (item.get("sources") or []) if u]
+        urls.extend(
+            str(snippet.get("url") or "")
+            for snippet in snippets
+            if str(snippet.get("id")) in ids and snippet.get("url")
+        )
         if field in _PRICE_FIELDS:
             if re.search(r"per night|a night|/night", text, re.IGNORECASE):
                 return
+            if is_program_or_race_price(text):
+                return
             if not _PRICE.search(text) or _LISTICLE.search(cited_pages(ids)):
                 return
+        if field in {"owner", "drive"} and not profile_source_allowed(urls, official_host=official_host):
+            return
         if field == "famous_for" and re.search(r"owned|operated|inherited|donated", text, re.IGNORECASE):
             return
         if field in {"village_type", "on_hill_lodge"}:
@@ -612,7 +646,7 @@ def assemble_key_points(
             take_list("audience", note)
     if points["website"] is None:
         points["website"] = _official_website(snippets, name)
-    harvested = _harvest_key_points(snippets)
+    harvested = _harvest_key_points(snippets, name=name, official_host=official_host)
     for field, value in harvested.items():
         if field in {"pass_products", "audience"}:
             for item in value:

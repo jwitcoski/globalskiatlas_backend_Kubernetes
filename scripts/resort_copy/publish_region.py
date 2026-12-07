@@ -6,6 +6,10 @@ atlas-ResortFacts. A finished page replaces the essay whether the run was
 complete or insufficient_data, as long as there is a real paragraph. Fact
 rows are written for every finished resort; a locked cell is left as the
 user set it.
+
+Before push, each resort row is scrubbed with grounded geo/pass/source sanity
+so Lake Erie drives, false Indy chips, and third-party owner fields do not
+republish.
 """
 from __future__ import annotations
 
@@ -22,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from resort_copy.facts import fact_row  # noqa: E402
 from resort_copy.facts_ddb import push_facts  # noqa: E402
+from resort_copy.sanity import scrub_publish_row  # noqa: E402
 
 MIN_ESSAY = 200
 
@@ -75,7 +80,7 @@ def essay_text(row: dict) -> str:
 def publish(path: Path) -> int:
     import boto3
 
-    rows = _load(path)
+    rows = [scrub_publish_row(dict(row)) for row in _load(path)]
     wiki = boto3.client("dynamodb", region_name=os.environ["AWS_DEFAULT_REGION"])
     table = os.environ.get("WIKI_TABLE", "atlas-WikiPages")
     essays = 0
@@ -113,6 +118,9 @@ def publish(path: Path) -> int:
             copy_record=row,
         )
         if built:
+            clears = [str(c) for c in (row.get("_clear_fields") or []) if str(c).strip()]
+            if clears:
+                built["_clear_fields"] = clears
             facts.append(built)
     written = push_facts(facts) if facts else 0
     print(f"published {essays} essays, {written} fact rows from {path.name}", file=sys.stderr)

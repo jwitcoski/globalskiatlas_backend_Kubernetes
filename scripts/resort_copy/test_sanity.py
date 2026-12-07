@@ -10,6 +10,7 @@ _SCRIPTS = Path(__file__).resolve().parent.parent
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 
+from resort_copy.filters import is_program_or_race_price, parse_native_day_price, profile_source_allowed  # noqa: E402
 from resort_copy.sanity import (  # noqa: E402
     apply_grounded_sanity,
     geo_conflicts,
@@ -81,6 +82,79 @@ class SanityTests(unittest.TestCase):
         )
         self.assertTrue(critique["fixes"])
         self.assertTrue(any("Lake Erie" in s for s in critique["unsupported"]))
+
+    def test_racer_price_is_not_a_day_ticket(self) -> None:
+        text = "Season passes: $125 per racer | $75 for season pass holders"
+        self.assertTrue(is_program_or_race_price(text))
+        self.assertIsNone(parse_native_day_price(text))
+
+    def test_owner_source_allowlist(self) -> None:
+        self.assertFalse(
+            profile_source_allowed(
+                ["https://www.skicentral.com/vermont.html"],
+                official_host="okemo.com",
+            )
+        )
+        self.assertTrue(
+            profile_source_allowed(
+                ["https://en.wikipedia.org/wiki/Okemo_Mountain"],
+                official_host="okemo.com",
+            )
+        )
+        self.assertTrue(
+            profile_source_allowed(
+                ["https://www.okemo.com/about"],
+                official_host="okemo.com",
+            )
+        )
+
+    def test_third_party_owner_scrubbed(self) -> None:
+        key_points = {
+            "owner": {
+                "value": "Charles Beauregard & Sons of Marlborough",
+                "sources": ["https://www.newenglandskihistory.com/NewHampshire/granitegorge.php"],
+            },
+            "website": {"value": "https://www.granitegorge.com/", "sources": ["https://www.granitegorge.com/"]},
+        }
+        cleaned, points, report = apply_grounded_sanity(
+            notes=[],
+            key_points=key_points,
+            name="Granite Gorge Ski Area",
+            state="New Hampshire",
+            country="United States of America",
+            winter_sports_id="450395267",
+            official_host="granitegorge.com",
+        )
+        self.assertNotIn("owner", points)
+        self.assertTrue(report["dropped_fields"])
+
+    def test_racer_note_clears_stale_price_band_on_publish(self) -> None:
+        from resort_copy.sanity import scrub_publish_row
+
+        row = scrub_publish_row(
+            {
+                "resort_label": "Granite Gorge Ski Area, New Hampshire, United States of America",
+                "winterSportsId": "450395267",
+                "pageId": "granite-gorge-ski-area-new-hampshire",
+                "status": "complete",
+                "notes": [
+                    {
+                        "topic": "price",
+                        "text": "Season passes: $125 per racer | $75 for season pass holders",
+                    }
+                ],
+                "key_points": {
+                    "website": {
+                        "value": "https://granitegorge.com/",
+                        "sources": ["https://granitegorge.com/"],
+                    }
+                },
+                "snippets": [],
+            }
+        )
+        self.assertIsNone((row.get("filters") or {}).get("price_band"))
+        self.assertIn("price_band", row.get("_clear_fields") or [])
+        self.assertIn("season_pass_raw", row.get("_clear_fields") or [])
 
 
 if __name__ == "__main__":
