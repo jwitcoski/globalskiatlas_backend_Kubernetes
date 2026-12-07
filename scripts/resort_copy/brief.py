@@ -315,14 +315,32 @@ _SMALL_ANGLES: tuple[dict[str, str], ...] = (
         ),
     },
 )
-_MEDIUM_ANGLE = {
-    "id": "student",
-    "label": "high-school or college skier",
-    "brief": (
-        "Frame the page around a high-school or college skier: carpool, night laps, "
-        "the park, a weekend mountain, and a cheap way to spend the season."
-    ),
-}
+_MEDIUM_ANGLES: tuple[dict[str, str], ...] = (
+    {
+        "id": "student",
+        "label": "high-school or college skier",
+        "brief": (
+            "Frame the page around a high-school or college skier: carpool, night laps, "
+            "the park, a weekend mountain, and a cheap way to spend the season."
+        ),
+    },
+    {
+        "id": "ski_culture",
+        "label": "local who lives the ski culture around this mountain",
+        "brief": (
+            "Frame the page around a local who can tell you why the ski culture here matters: "
+            "the lodge crowd, the season-long regulars, race nights, and the town that winters with the hill."
+        ),
+    },
+    {
+        "id": "weekend_regular",
+        "label": "weekend regular who treats this as a home mountain",
+        "brief": (
+            "Frame the page around a weekend regular who drives in from the next city or valley: "
+            "a season pass, favorite laps, where they eat, and why this is the hill they keep coming back to."
+        ),
+    },
+)
 _LARGE_ANGLE = {
     "id": "destination",
     "label": "destination skier coming in from out of town",
@@ -333,23 +351,27 @@ _LARGE_ANGLE = {
 }
 
 
+def _angle_from(pool: tuple[dict[str, str], ...], seed: str) -> dict[str, str]:
+    digest = hashlib.sha1(seed.encode("utf-8")).hexdigest()
+    idx = int(digest[:8], 16) % len(pool)
+    return dict(pool[idx])
+
+
 def visitor_angle(
     tier: str,
     winter_sports_id: str | None = None,
     resort_label: str = "",
 ) -> dict[str, str]:
-    """Stable visitor lens. Small hills rotate three angles so essays do not stale."""
+    """Stable visitor lens. Small and medium hills each rotate three angles."""
     from .config import _tier_key
 
     key = _tier_key(tier)
-    if key == "medium":
-        return dict(_MEDIUM_ANGLE)
+    seed = str(winter_sports_id or "").strip() or str(resort_label or "").strip() or key
     if key == "large":
         return dict(_LARGE_ANGLE)
-    seed = str(winter_sports_id or "").strip() or str(resort_label or "").strip() or "small"
-    digest = hashlib.sha1(seed.encode("utf-8")).hexdigest()
-    idx = int(digest[:8], 16) % len(_SMALL_ANGLES)
-    return dict(_SMALL_ANGLES[idx])
+    if key == "medium":
+        return _angle_from(_MEDIUM_ANGLES, seed)
+    return _angle_from(_SMALL_ANGLES, seed)
 
 # Back-compat name used by older tests/imports.
 VISITOR_BEATS: tuple[tuple[str, str], ...] = tuple((key, line) for key, line, _sources in NARRATIVE_BEATS)

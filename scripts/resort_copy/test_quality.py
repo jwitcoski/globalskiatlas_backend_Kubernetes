@@ -948,7 +948,11 @@ class BriefTests(unittest.TestCase):
         self.assertEqual(a["id"], b["id"])
         ids = {visitor_angle("small", winter_sports_id=str(i))["id"] for i in range(40)}
         self.assertGreaterEqual(len(ids), 3)
-        self.assertEqual(visitor_angle("medium", winter_sports_id="1")["id"], "student")
+        med_a = visitor_angle("medium", winter_sports_id="222")
+        med_b = visitor_angle("medium", winter_sports_id="222")
+        self.assertEqual(med_a["id"], med_b["id"])
+        med_ids = {visitor_angle("medium", winter_sports_id=str(i))["id"] for i in range(40)}
+        self.assertEqual(med_ids, {"student", "ski_culture", "weekend_regular"})
         self.assertEqual(visitor_angle("large", winter_sports_id="1")["id"], "destination")
 
     def test_five_part_fallback_keeps_order(self) -> None:
