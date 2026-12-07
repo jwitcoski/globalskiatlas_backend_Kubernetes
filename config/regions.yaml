@@ -318,6 +318,7 @@ europe:
     pbf_url: https://download.geofabrik.de/europe/germany/niedersachsen-latest.osm.pbf
   - slug: germany/nordrhein-westfalen
     pbf_url: https://download.geofabrik.de/europe/germany/nordrhein-westfalen-latest.osm.pbf
+    cluster_dist_m: 10000  # dense state; small clusters so nearby extract does not OOM
   - slug: germany/rheinland-pfalz
     pbf_url: https://download.geofabrik.de/europe/germany/rheinland-pfalz-latest.osm.pbf
   - slug: germany/saarland

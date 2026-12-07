@@ -185,9 +185,24 @@ def cut_local(region: str, pbf_url: str) -> Path | None:
     return dest
 
 
+def share_output(path: Path) -> None:
+    """Other boxes see this disk through sshfs and are not the local root user."""
+    path.mkdir(parents=True, exist_ok=True)
+    cur = path
+    root = data_root()
+    while True:
+        try:
+            cur.chmod(0o777)
+        except OSError:
+            pass
+        if cur == root or cur.parent == cur:
+            break
+        cur = cur.parent
+
+
 def run_pipeline(region: str, pbf: Path, dist: object) -> int:
     out = data_root() / region
-    out.mkdir(parents=True, exist_ok=True)
+    share_output(out)
     env = os.environ.copy()
     env["LOCAL_PBF"] = str(pbf)
     env["REGION"] = region
