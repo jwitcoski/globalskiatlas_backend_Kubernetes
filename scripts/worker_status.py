@@ -169,6 +169,7 @@ def rebuild_status() -> Path:
         },
         "running": running,
         "recent": recent,
+        "doneRegions": done,
         "workers": [
             dict(w, counts=summary_counts, region_index=len(done), region_total=total)
             for w in workers

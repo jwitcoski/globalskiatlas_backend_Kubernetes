@@ -54,6 +54,16 @@ services:
     <<: *worker
     command: ["python", "-u", "scripts/region_worker.py"]
 
+  export-s3:
+    image: globalskiatlas-pipeline
+    restart: unless-stopped
+    command: ["python", "-u", "scripts/export_s3_worker.py"]
+    environment:
+      DATA_ROOT: /data
+      S3_BUCKET: ${EXPORT_S3_BUCKET:-globalskiatlas-backend-k8s-output}
+    volumes:
+      - ${SKI_DATA:-/mnt/ski-data/output}:/data
+
   discover:
     image: globalskiatlas-pipeline
     restart: unless-stopped

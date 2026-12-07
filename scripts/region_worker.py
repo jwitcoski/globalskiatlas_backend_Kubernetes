@@ -4,6 +4,7 @@ run the 11-step pipeline into DATA_ROOT on 9010, then delete the cut.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -72,6 +73,68 @@ def skip_dir(region: str) -> Path:
 
 def already_done(region: str) -> bool:
     return (data_root() / region / "ski_areas.parquet").is_file()
+
+
+def finished_flag() -> Path:
+    return data_root() / "resort-jobs" / "pipeline-finished"
+
+
+def queue_settled() -> bool:
+    """Every region has a finished parquet or a skip marker. Nothing left to claim."""
+    for region, _url, _dist in ordered_rows():
+        if already_done(region):
+            continue
+        if skip_dir(region).is_dir():
+            continue
+        return False
+    return True
+
+
+def _is_packager() -> bool:
+    host = (os.environ.get("HOSTNAME") or "").lower()
+    return "9010" in host
+
+
+def package_outputs() -> Path:
+    """Move finished region trees into one folder. One packager, then the others stop."""
+    flag = finished_flag()
+    if flag.is_file():
+        return data_root() / flag.read_text(encoding="utf-8").strip()
+    lock = data_root() / "resort-jobs" / "export-lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        lock.mkdir()
+    except FileExistsError:
+        for _ in range(60):
+            if flag.is_file():
+                return data_root() / flag.read_text(encoding="utf-8").strip()
+            time.sleep(2)
+        raise SystemExit("region-worker: export lock held, package did not finish")
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    dest = data_root() / "export-ready" / stamp
+    dest.mkdir(parents=True, exist_ok=True)
+    moved: list[str] = []
+    try:
+        for region, _url, _dist in ordered_rows():
+            src = data_root() / region
+            if not src.exists():
+                continue
+            target = dest / region
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src), str(target))
+            moved.append(region)
+            print(f"region-worker: packaged {region}", flush=True)
+        manifest = {
+            "created": stamp,
+            "regions": moved,
+            "bucket": os.environ.get("EXPORT_S3_BUCKET") or "globalskiatlas-backend-k8s-output",
+        }
+        (dest / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        flag.write_text(f"export-ready/{stamp}\n", encoding="utf-8")
+        print(f"region-worker: package ready {dest} ({len(moved)} regions)", flush=True)
+    finally:
+        shutil.rmtree(lock, ignore_errors=True)
+    return dest
 
 
 def claim(region: str) -> bool:
@@ -152,8 +215,20 @@ def main() -> int:
     worker_status.set_activity(state="idle", item="waiting for a region")
     worker_status.start_heartbeat()
     while True:
+        if finished_flag().is_file():
+            print("region-worker: pipeline finished, stopping", flush=True)
+            worker_status.set_activity(state="idle", item="stopped")
+            return 0
         job = next_region()
         if not job:
+            if queue_settled():
+                if _is_packager():
+                    worker_status.set_activity(state="running", phase="package", item="packaging regions")
+                    package_outputs()
+                else:
+                    print("region-worker: queue finished, waiting for the package", flush=True)
+                    time.sleep(int(os.environ.get("WORKER_SLEEP", "30")))
+                continue
             worker_status.set_activity(state="idle", item="idle")
             print("region-worker: idle", flush=True)
             time.sleep(int(os.environ.get("WORKER_SLEEP", "30")))
