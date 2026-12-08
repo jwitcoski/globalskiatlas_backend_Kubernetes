@@ -62,6 +62,8 @@ from resort_copy.validators import (  # noqa: E402
     unused_notes,
     is_catalog_note,
     story_notes,
+    even_paragraphs,
+    fold_stub_sentences,
 )
 
 
@@ -971,6 +973,17 @@ class BriefTests(unittest.TestCase):
         self.assertEqual(TIER_BEATS["small"], 3)
         self.assertEqual(TIER_BEATS["medium"], 7)
         self.assertEqual(TIER_BEATS["large"], 14)
+
+    def test_stub_phrases_fold_into_full_sentences(self) -> None:
+        page = (
+            "I drive five minutes off I-81 and park after work. New York is two hours out.\n\n"
+            "The regulars know.\n\n"
+            "They know the timing."
+        )
+        folded = fold_stub_sentences(page)
+        self.assertNotRegex(folded, r"^The regulars know\.$", folded)
+        even = even_paragraphs(folded, "medium")
+        self.assertLessEqual(even.count("\n\n"), 1)
 
     def test_voice_example_is_plain_speech(self) -> None:
         from resort_copy.writing import _VOICE_EXAMPLE

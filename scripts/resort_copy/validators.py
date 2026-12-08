@@ -431,6 +431,49 @@ def duplicate_sentences(text: str) -> list[str]:
     return dups
 
 
+def fold_stub_sentences(text: str) -> str:
+    """Merge three-to-six-word fragments into the previous sentence. They are not sentences."""
+    paras: list[str] = []
+    for para in bedrock._paragraphs(text or ""):
+        built: list[str] = []
+        for sentence in _SENT_SPLIT.split(para):
+            s = sentence.strip()
+            if not s:
+                continue
+            n = len(re.findall(r"[A-Za-z0-9']+", s))
+            if n <= 6 and built:
+                prev = built[-1].rstrip()
+                if prev[-1:] in ".!?":
+                    prev = prev[:-1]
+                add = s
+                if add[:1].isupper() and not add.startswith("I "):
+                    add = add[:1].lower() + add[1:]
+                built[-1] = f"{prev}, {add}"
+            else:
+                built.append(s)
+        if built:
+            paras.append(" ".join(built))
+    return "\n\n".join(paras) if paras else (text or "")
+
+
+def even_paragraphs(text: str, tier: str) -> str:
+    """Fold a stub paragraph into the one before it so P2/P5 are not three words."""
+    paras = list(bedrock._paragraphs(text or ""))
+    if len(paras) < 2:
+        return text or ""
+    min_keep = 2
+    out: list[str] = [paras[0]]
+    for i, para in enumerate(paras[1:], start=1):
+        sents = [s for s in _SENT_SPLIT.split(para) if s.strip()]
+        stub = len(sents) < 3 or len(para) < 180
+        later = len(paras) - 1 - i
+        if stub and len(out) + later >= min_keep:
+            out[-1] = out[-1].rstrip() + " " + para.strip()
+        else:
+            out.append(para)
+    return "\n\n".join(out)
+
+
 def drop_duplicate_sentences(text: str) -> str:
     """Keep the first occurrence of each sentence; drop later duplicates in code, not the prompt."""
     seen: set[str] = set()

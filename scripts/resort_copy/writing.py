@@ -27,6 +27,8 @@ from .validators import (
     deterministic_critique,
     drop_duplicate_sentences,
     drop_foreign_sentences,
+    even_paragraphs,
+    fold_stub_sentences,
     note_chars,
     paragraph_budgets,
     reconcile_distances,
@@ -53,6 +55,10 @@ _VOICE_RULE = (
     "SMS short codes, parking-spot numbers, pass sales copy, 'the resort lists/offers/bills itself/pitches'. "
     "Prefer one concrete fact in a sentence over three nouns in a row. "
     "If NOTES are mostly amenity copy, write a short page rather than emptying them. "
+    "Each paragraph is 3 to 5 full sentences of similar length. Do not write a long opener and then stub paragraphs. "
+    "A sentence has a subject, a verb, and a detail from NOTES. "
+    "Do not use a fragment as its own sentence (no 'The regulars know.' 'They know the timing.' 'We have that.'). "
+    "If a beat is thin, fold it into the last paragraph instead of a two-word closer. "
 )
 
 _TICKETS_ASIDE_RULE = (
@@ -98,11 +104,11 @@ _SELECT_NOTES_RULE = (
 
 _VOICE_EXAMPLE = (
     "STYLE EXAMPLE (a different hill; copy how a person talks, never the places):\n"
-    "I can get to the lot in five minutes from I-81 after work. New York and Philly are about two hours. "
-    "Weekdays are quieter. Saturdays the lot fills with people who drove in.\n\n"
-    "It is a day hill. Snow is on the light side, maybe five feet a year, so they make a lot of it. "
-    "I buy a pass and come back. I do not shop around.\n\n"
-    "The kids started in ski school. After the last run we go to the lodge bar. Tubing is weekends only.\n"
+    "I can get to the lot in five minutes from I-81 after work. New York and Philly are about two hours, "
+    "so weekdays stay quieter and Saturdays fill with people who drove in. I park, ride, and go home the same night.\n\n"
+    "Snow is on the light side, maybe five feet a year, so they make a lot of it and I still buy a pass. "
+    "I come back because the drive is short, not because I am shopping other hills. The kids started in ski school, "
+    "and after the last run we go to the lodge bar. Tubing is weekends only, when those extra cars are already here.\n"
     "END EXAMPLE. Now write THIS resort from NOTES only, as the visitor you were assigned.\n"
 )
 
@@ -116,7 +122,8 @@ _HUMANIZE_RULE = (
     "'clocking a season', 'the patience of a place'); staged run-ups ('here is the thing'); "
     "forced triads; sales words (nestled, breathtaking, showcasing, testament, landscape, delve); "
     "serves as / boasts / features when is or has would do. "
-    "Vary sentence length. Short is fine. Do not end a paragraph by restating it. "
+    "Vary sentence length, but every sentence is a full sentence with a fact, not a three-word closer. "
+    "Keep paragraphs even. Do not end a paragraph by restating it. "
 )
 
 
@@ -340,7 +347,8 @@ def write_draft(
     length_rule = bedrock.layout_instruction(key) + " "
     angle = angle or visitor_angle(tier, resort_label=resort_label)
     merge = _SMALL_MERGE_RULE if key == "small" else (
-        "One paragraph per story part. Medium plates may split terrain or stay if NOTES are rich. "
+        "Write four or five paragraphs of similar weight, each 3 to 5 full sentences. "
+        "If a story part has little in NOTES, merge it into a neighbor. No stub paragraphs. "
     )
     system = (
         "You are the assigned visitor writing the atlas page. Follow OUTLINE order. Use only NOTES. "
@@ -876,6 +884,8 @@ def finish_prose(
     text = reconcile_distances(text, notes)
     text = drop_foreign_sentences(text, notes, name=name, country=country, state=state)
     text = drop_duplicate_sentences(text)
+    text = fold_stub_sentences(text)
+    text = even_paragraphs(text, tier)
     return _fit_to_layout(text, tier) if text.strip() else text
 
 
