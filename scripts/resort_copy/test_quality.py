@@ -1055,7 +1055,7 @@ class BriefTests(unittest.TestCase):
         self.assertNotIn("$72", aside)
         self.assertIn("$$", aside)
         self.assertIn("Ikon", aside)
-        body = "Brighton sits up Big Cottonwood Canyon. You can drive from the airport in under an hour — if traffic is light."
+        body = "Brighton sits up Big Cottonwood Canyon. You'll drive from the airport in under an hour — if traffic is light."
         critique = deterministic_critique(body, notes, name="Brighton Resort", tier="medium")
         self.assertTrue(any("you" in f.lower() for f in critique["fixes"]), critique["fixes"])
         self.assertTrue(any("dash" in f.lower() for f in critique["fixes"]), critique["fixes"])

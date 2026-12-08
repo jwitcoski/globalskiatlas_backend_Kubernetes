@@ -294,24 +294,24 @@ _SMALL_ANGLES: tuple[dict[str, str], ...] = (
         "id": "local_family",
         "label": "local family bringing kids to the town hill",
         "brief": (
-            "Frame the page around a local family bringing children to their town hill: "
-            "short drive, beginner terrain, lodge snacks, and a regular after-school or weekend ritual."
+            "You are a local parent who brings the kids to this town hill. Write the page yourself: "
+            "short drive, beginner terrain, lodge snacks, after-school or weekend ritual."
         ),
     },
     {
         "id": "after_work",
         "label": "after-work or weeknight local",
         "brief": (
-            "Frame the page around a local who skis after work or on a weeknight: "
-            "lights, a short window on snow, parking, and getting home the same evening."
+            "You are a local who skis after work or on a weeknight. Write the page yourself: "
+            "lights, a short window on snow, parking, getting home the same evening."
         ),
     },
     {
         "id": "first_timer",
         "label": "learn-to-ski first-timer at the neighborhood hill",
         "brief": (
-            "Frame the page around a first-timer or learn-to-ski visit at the neighborhood hill: "
-            "lessons, gentle pitches, rental shack, and a first day that stays close to town."
+            "You are on a first learn-to-ski day at the neighborhood hill. Write the page yourself: "
+            "lessons, gentle pitches, rental shack, a first day that stays close to town."
         ),
     },
 )
@@ -320,24 +320,24 @@ _MEDIUM_ANGLES: tuple[dict[str, str], ...] = (
         "id": "student",
         "label": "high-school or college skier",
         "brief": (
-            "Frame the page around a high-school or college skier: carpool, night laps, "
-            "the park, a weekend mountain, and a cheap way to spend the season."
+            "You are a high-school or college skier. Write the page yourself: carpool, night laps, "
+            "the park, a weekend mountain, a cheap way to spend the season."
         ),
     },
     {
         "id": "ski_culture",
         "label": "local who lives the ski culture around this mountain",
         "brief": (
-            "Frame the page around a local who can tell you why the ski culture here matters: "
-            "the lodge crowd, the season-long regulars, race nights, and the town that winters with the hill."
+            "You live here and this hill is the town's winter. Write the page yourself: "
+            "the lodge crowd, season-long regulars, race nights, the town that winters with the hill."
         ),
     },
     {
         "id": "weekend_regular",
         "label": "weekend regular who treats this as a home mountain",
         "brief": (
-            "Frame the page around a weekend regular who drives in from the next city or valley: "
-            "a season pass, favorite laps, where they eat, and why this is the hill they keep coming back to."
+            "You drive in from the next city or valley every weekend and this is home mountain. "
+            "Write the page yourself: the pass, favorite laps, where you eat, why you keep coming back."
         ),
     },
 )
@@ -345,8 +345,8 @@ _LARGE_ANGLE = {
     "id": "destination",
     "label": "destination skier coming in from out of town",
     "brief": (
-        "Frame the page around a destination skier arriving from out of town: "
-        "the trip in, base lodging, and how a visit to this mountain actually feels."
+        "You flew or drove in from out of town. Write the page yourself: "
+        "the trip in, where you sleep, how a few days on this mountain actually go."
     ),
 }
 
@@ -362,7 +362,7 @@ def visitor_angle(
     winter_sports_id: str | None = None,
     resort_label: str = "",
 ) -> dict[str, str]:
-    """Stable visitor lens. Small and medium hills each rotate three angles."""
+    """Who writes the page. Small and medium rotate three visitors; large is the destination skier."""
     from .config import _tier_key
 
     key = _tier_key(tier)
@@ -372,6 +372,7 @@ def visitor_angle(
     if key == "medium":
         return _angle_from(_MEDIUM_ANGLES, seed)
     return _angle_from(_SMALL_ANGLES, seed)
+
 
 # Back-compat name used by older tests/imports.
 VISITOR_BEATS: tuple[tuple[str, str], ...] = tuple((key, line) for key, line, _sources in NARRATIVE_BEATS)

@@ -40,7 +40,7 @@ _STYLE = (
     "Do not use nestled, hidden gem, world-class, or other brochure cliches. "
     "Use only facts from NOTES. If a fact is missing, leave it out. "
     "Do not state superlatives or review-style praise as fact. "
-    "Write in third person atlas voice. Never address the reader as you or your. "
+    "Write in first person as the assigned visitor. Do not lecture the reader as you or your. "
     "Do not use em dashes or spaced hyphens as asides (no — and no phrase - like this - in the middle of a sentence). "
     "Prefer commas, periods, or parentheses instead. "
 )
@@ -77,10 +77,10 @@ def _angle_rule(angle: dict[str, str] | None) -> str:
     if not angle:
         return ""
     return (
-        f"Visitor angle: {angle.get('label')}. {angle.get('brief')} "
-        "Stay in third-person atlas voice. Do not write as I or we. "
-        "Every paragraph must still be from this visitor's trip, not a brochure after the lead. "
-        "Open through this angle so the first sentences are not a stock resort overview. "
+        f"You are the writer: {angle.get('label')}. {angle.get('brief')} "
+        "The whole page is in first person as this person (I, we). "
+        "Do not invent a childhood, a powder day, or a feeling NOTES do not support. "
+        "Open as this person would, not as a stock resort overview. "
     )
 
 
@@ -97,17 +97,14 @@ _SELECT_NOTES_RULE = (
 )
 
 _VOICE_EXAMPLE = (
-    "STYLE EXAMPLE (a different hill; copy the voice, never the places or facts):\n"
-    "The winter habit at this hill is a town one. The lot is five minutes off the interstate, "
-    "close enough that a local can arrive after work. The big cities are about two hours out. "
-    "Midweek belongs to people who live here, and Saturday belongs to the highway.\n\n"
-    "It is a day hill, not a destination. Weekends fill up. Snowfall is on the light side, "
-    "so the place runs on what it can make and what a regular will accept. The people who "
-    "keep coming are clocking a season, not shopping a ranked list of neighbors.\n\n"
-    "Beginners land in the ski school. The same base has a lodge bar after the last run, "
-    "and tubing on weekends, when the visiting cars are already here. None of that is a "
-    "second mountain. It is how the hill stays busy when the snow is thin.\n"
-    "END EXAMPLE. Now write THIS resort from NOTES only, in that voice.\n"
+    "STYLE EXAMPLE (a different hill, a local writing; copy the stance, never the places):\n"
+    "I can be in the lot five minutes off the interstate after work. The cities are two hours out; "
+    "midweek is ours, and Saturday belongs to the highway.\n\n"
+    "It is a day hill. Weekends fill up. Snow is on the light side, so we run on what they make "
+    "and what we will accept. I am not shopping a ranked list of neighbors. I am clocking a season.\n\n"
+    "The school is where the kids stand up. We eat at the lodge after the last run. Tubing is weekends, "
+    "when the visiting cars are already here.\n"
+    "END EXAMPLE. Now write THIS resort from NOTES only, as the visitor you were assigned.\n"
 )
 
 
@@ -334,7 +331,7 @@ def write_draft(
         "One paragraph per story part. Medium plates may split terrain or stay if NOTES are rich. "
     )
     system = (
-        "You are the writer. Follow OUTLINE order. Use only NOTES. "
+        "You are the assigned visitor writing the atlas page. Follow OUTLINE order. Use only NOTES. "
         "Write one continuous article. Each paragraph must hand off to the next so the page reads as one piece, "
         "not as disconnected fact blocks. End a paragraph so the next beat can begin without a hard reset. "
         + _VOICE_RULE
@@ -485,7 +482,7 @@ def edit_draft(
         "If the draft is already inside the range, do not shorten it. "
         "Do not add any fact that is not already in NOTES or the draft. "
         "Delete unsupported claims and banned phrases. "
-        "Rewrite any you/your address into third person. "
+        "Keep first person I/we as the assigned visitor. Do not lecture the reader as you/your. "
         "Replace em dashes and spaced hyphen asides with commas, periods, or parentheses. "
         + _TICKETS_ASIDE_RULE
         + _GROUNDING_RULE
@@ -648,7 +645,7 @@ def rewrite_draft(
     angle = angle or visitor_angle(tier, resort_label=resort_label)
     merge = _SMALL_MERGE_RULE if _tier_key(tier) == "small" else ""
     system = (
-        "You rewrite the edited draft as one atlas article. "
+        "You rewrite the edited draft as the assigned visitor. "
         "Follow OUTLINE order. "
         + _VOICE_RULE
         + _angle_rule(angle)
@@ -658,7 +655,7 @@ def rewrite_draft(
         + _TICKETS_ASIDE_RULE
         + "Weave a through-line: each paragraph must hand off to the next. "
         "Smooth hard resets between topic blocks; the page should feel like one article, not a fact sheet. "
-        "Strip second-person you/your. Strip em dashes and spaced hyphen asides. "
+        "Keep first person as the visitor. Strip em dashes and spaced hyphen asides. "
         "Do not open with the resort name. Do not paste outline headings. "
         f"{bedrock._measured_brief(bedrock.measure_copy(draft, tier), goal)} "
         f"{bedrock.layout_instruction(tier)} "

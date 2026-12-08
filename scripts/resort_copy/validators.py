@@ -612,9 +612,8 @@ def deterministic_critique(
     fixes: list[str] = []
     if name and (draft or "").lstrip().lower().startswith(name.lower()):
         fixes.append("The page title is the resort name. Rewrite the opening so it does not start with that name.")
-    # Second-person and dash-aside tells are banned in atlas prose.
-    if re.search(r"\byou(?:'re|r)?\b", draft or "", re.IGNORECASE):
-        fixes.append("Rewrite second-person you/your into third-person atlas voice.")
+    if re.search(r"\byou(?:'ll| should)\b|\byour (?:family|trip|vacation)\b", draft or "", re.IGNORECASE):
+        fixes.append("Do not lecture the reader as you/your; write as the assigned visitor (I/we).")
     if "\u2014" in (draft or "") or "\u2013" in (draft or "") or re.search(
         r"\s-\s[^-].{0,80}?-\s", draft or ""
     ):
