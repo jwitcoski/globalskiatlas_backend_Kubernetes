@@ -37,7 +37,7 @@ python -m resort_copy.url_refs --sheet scripts/resort_copy/data/active_us_ski_ar
 # - data/canada_ski_resorts.jsonl (ski-ski-ski Western/Eastern Canada province lists)
 ```
 2. **Outline**: LLM outline from notes on a fixed 5-part arc (overview → history → terrain → access → stay). A visitor angle frames the opening: small hills rotate local family / after-work / first-timer; medium rotates student skier / ski-culture local / weekend regular; large is a destination trip. Day-ticket prices are not outline beats.
-3. **Write**: the assigned visitor writes the page in first person (small rotates family / after-work / first-timer; medium rotates student / ski-culture local / weekend regular; large is the destination skier). Facts still come only from NOTES. Short pages beat leftover-note dumps. Duplicate sentences are stripped in code. Append an evergreen `Tickets and passes` note (price band + pass names — no exact dollar amounts).
+3. **Write**: the assigned visitor writes the page in first person (small rotates family / after-work / first-timer; medium rotates student / ski-culture local / weekend regular; large is the destination skier). A Humanizer pass ([blader/humanizer](https://github.com/blader/humanizer)) then strips AI tells without adding facts. Short pages beat leftover-note dumps. Duplicate sentences are stripped in code. Append an evergreen `Tickets and passes` note (price band + pass names — no exact dollar amounts).
 4. **Critique + verify**: unsupported claims and clichés, then a third LLM pass that checks each claim against the notes JSON.
 5. **Edit / extend**: apply fixes, fit the print layout, add notes-only material if short.
 

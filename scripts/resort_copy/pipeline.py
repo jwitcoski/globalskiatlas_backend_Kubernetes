@@ -67,6 +67,7 @@ from .writing import (
     critique_for_draft,
     edit_draft,
     finish_prose,
+    humanize_draft,
     length_control_loop,
     outline_beats,
     produce_draft,
@@ -814,6 +815,21 @@ def run_passes(
         short_reason = None
     else:
         short_reason = short_reason or short_reason_for(final, body_notes, tier)
+    print("humanize: starting", file=sys.stderr, flush=True)
+    started_h = time.time()
+    final = humanize_draft(
+        final,
+        body_notes,
+        resort_label=resort_label,
+        tier=tier,
+        base_url=base_url,
+        model=writer_model,
+        num_ctx=page_ctx,
+        timeout=timeout,
+        angle=angle,
+    )
+    final = finish_prose(final, body_notes, name=name, country=country, state=state, tier=tier)
+    stage_timings["humanize"] = round(time.time() - started_h, 2)
     # Day tickets / pass products sit in a dated aside so body prose stays a story.
     final = attach_tickets_aside(final, page_notes, key_points)
     leftover = unused_notes(final, body_notes)

@@ -97,14 +97,26 @@ _SELECT_NOTES_RULE = (
 )
 
 _VOICE_EXAMPLE = (
-    "STYLE EXAMPLE (a different hill, a local writing; copy the stance, never the places):\n"
-    "I can be in the lot five minutes off the interstate after work. The cities are two hours out; "
-    "midweek is ours, and Saturday belongs to the highway.\n\n"
-    "It is a day hill. Weekends fill up. Snow is on the light side, so we run on what they make "
-    "and what we will accept. I am not shopping a ranked list of neighbors. I am clocking a season.\n\n"
-    "The school is where the kids stand up. We eat at the lodge after the last run. Tubing is weekends, "
-    "when the visiting cars are already here.\n"
+    "STYLE EXAMPLE (a different hill; copy how a person talks, never the places):\n"
+    "I can get to the lot in five minutes from I-81 after work. New York and Philly are about two hours. "
+    "Weekdays are quieter. Saturdays the lot fills with people who drove in.\n\n"
+    "It is a day hill. Snow is on the light side, maybe five feet a year, so they make a lot of it. "
+    "I buy a pass and come back. I do not shop around.\n\n"
+    "The kids started in ski school. After the last run we go to the lodge bar. Tubing is weekends only.\n"
     "END EXAMPLE. Now write THIS resort from NOTES only, as the visitor you were assigned.\n"
+)
+
+# Distilled from blader/humanizer (Wikipedia: Signs of AI writing). Full skill:
+# .cursor/skills/humanizer/SKILL.md
+_HUMANIZE_RULE = (
+    "Sound like a person talking about a hill they actually ski, not like a caption. "
+    "Every sentence must add a fact. Kill these on sight: not-X-but-Y; one-line closers "
+    "('that is the real win', 'that is the bargain', 'what holds it together'); "
+    "sayings that sound deep ('at its core', 'the winter habit', 'Saturday belongs to the highway', "
+    "'clocking a season', 'the patience of a place'); staged run-ups ('here is the thing'); "
+    "forced triads; sales words (nestled, breathtaking, showcasing, testament, landscape, delve); "
+    "serves as / boasts / features when is or has would do. "
+    "Vary sentence length. Short is fine. Do not end a paragraph by restating it. "
 )
 
 
@@ -360,6 +372,8 @@ def write_draft(
         + " "
         + bedrock._ATLAS_PROSE_LEADIN_RULE
         + " "
+        + _HUMANIZE_RULE
+        + " "
         + _VOICE_EXAMPLE
     )
     user = (
@@ -378,6 +392,48 @@ def write_draft(
         timeout=timeout,
     )
     return _strip_ungrounded(_clean_prose(raw), notes, tier, resort_label)
+
+
+def humanize_draft(
+    draft: str,
+    notes: list[dict[str, Any]],
+    *,
+    resort_label: str,
+    tier: str,
+    base_url: str,
+    model: str,
+    num_ctx: int,
+    timeout: float,
+    angle: dict[str, str] | None = None,
+) -> str:
+    """One pass: same facts, no AI tells. blader/humanizer, embedded mode."""
+    if not (draft or "").strip():
+        return draft
+    angle = angle or visitor_angle(tier, resort_label=resort_label)
+    system = (
+        "Rewrite DRAFT so it sounds like the assigned visitor talking, not like AI. "
+        "Keep every name, year, distance, and place. Do not add facts. "
+        "Return only the rewritten essay. No list of tells. "
+        + _angle_rule(angle)
+        + _HUMANIZE_RULE
+        + _STYLE
+        + "Plain paragraphs, one blank line between them. "
+    )
+    raw = ollama_chat(
+        base_url=base_url,
+        model=model,
+        system_text=system,
+        user_text=(
+            f"Resort: {resort_label}\n\nNOTES:\n{json.dumps(notes, ensure_ascii=False)}\n\n"
+            f"DRAFT:\n{draft}\n"
+        ),
+        temperature=0.3,
+        num_predict=_num_predict(tier),
+        num_ctx=num_ctx,
+        timeout=timeout,
+    )
+    cleaned = _strip_ungrounded(_clean_prose(raw), notes, tier, resort_label)
+    return cleaned if cleaned.strip() else draft
 
 
 def critique_draft(
@@ -664,6 +720,8 @@ def rewrite_draft(
         + _GROUNDING_RULE
         + " "
         + bedrock._BANNED_TRAVEL_CLICHES_RULE
+        + " "
+        + _HUMANIZE_RULE
         + " "
         + _VOICE_EXAMPLE
     )

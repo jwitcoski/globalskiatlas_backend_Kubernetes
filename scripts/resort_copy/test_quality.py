@@ -972,6 +972,12 @@ class BriefTests(unittest.TestCase):
         self.assertEqual(TIER_BEATS["medium"], 7)
         self.assertEqual(TIER_BEATS["large"], 14)
 
+    def test_voice_example_is_plain_speech(self) -> None:
+        from resort_copy.writing import _VOICE_EXAMPLE
+
+        self.assertNotIn("belongs to the highway", _VOICE_EXAMPLE.lower())
+        self.assertNotIn("clocking a season", _VOICE_EXAMPLE.lower())
+
     def test_small_angles_rotate_and_are_stable(self) -> None:
         from resort_copy.brief import visitor_angle
 
