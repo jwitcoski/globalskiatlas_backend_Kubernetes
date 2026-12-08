@@ -310,7 +310,7 @@ class LengthAndCriticTests(unittest.TestCase):
             )
         )
 
-    def test_stitch_puts_leftover_notes_on_a_short_page(self) -> None:
+    def test_stitch_does_not_paste_leftover_notes(self) -> None:
         leftover = [
             {
                 "topic": "history",
@@ -318,8 +318,8 @@ class LengthAndCriticTests(unittest.TestCase):
             }
         ]
         page = _stitch_unused_notes("The hill opened in 1958.", leftover, "small")
-        self.assertIn("1962", page)
-        self.assertGreater(len(page), 40)
+        self.assertEqual(page, "The hill opened in 1958.")
+        self.assertNotIn("1962", page)
 
     def test_catalog_notes_are_not_story_and_not_stitched(self) -> None:
         cabana = {

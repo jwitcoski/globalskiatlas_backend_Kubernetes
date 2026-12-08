@@ -14,6 +14,7 @@ Maps each requested fix to the code that now does it.
 10. **Batch robustness.** `cli._dedupe_rows` collapses duplicate names. Each resort is tried three times with backoff. `_finished_ids` skips `complete` and `skipped` rows. `stage_timings` is on each result. Targets and the recommended models live in `tier_config.json`.
 11. **Style.** Writer prompts in `writing.py` forbid opening on the resort name, the clichés nestled / hidden gem / world-class, and any fact that is not in the notes.
 12. **Story vs catalog notes.** The writer, critic, stitch, and unused-note loop only treat story notes as must-use. Rate sheets, deals, phones, and amenity dimensions stay in the pantry. The visitor angle applies to every paragraph.
+13. **Voice over harvest.** Grounding no longer requires restating NOTES clause-for-clause. The length loop does not paste leftover notes. Writer/rewrite prompts require a visit thread, not stacked offers.
 
 The mega plate is not a tier. Old `mega_resort` size labels still map to the large plate in the shared layout table.
 

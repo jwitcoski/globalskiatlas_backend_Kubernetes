@@ -27,12 +27,10 @@ from .validators import (
     deterministic_critique,
     drop_duplicate_sentences,
     drop_foreign_sentences,
-    is_catalog_note,
     note_chars,
     paragraph_budgets,
     reconcile_distances,
     short_reason_for,
-    story_notes,
     unused_notes,
 )
 
@@ -42,10 +40,19 @@ _STYLE = (
     "Do not use nestled, hidden gem, world-class, or other brochure cliches. "
     "Use only facts from NOTES. If a fact is missing, leave it out. "
     "Do not state superlatives or review-style praise as fact. "
-    "Keep the extra clauses in NOTES. Do not compress a long note into one short sentence. "
     "Write in third person atlas voice. Never address the reader as you or your. "
     "Do not use em dashes or spaced hyphens as asides (no — and no phrase - like this - in the middle of a sentence). "
     "Prefer commas, periods, or parentheses instead. "
+)
+
+_VOICE_RULE = (
+    "This is an essay, not a harvest dump. Write a visit: who comes, why the hill is the shape it is, "
+    "how they get there, where they sleep. One thread through the five parts. "
+    "Each paragraph should advance that visit, not open a new catalog heading. "
+    "Forbidden in the body: stacked offers (skiing, golf, dining, and lodging), square-footage and capacity lists, "
+    "SMS short codes, parking-spot numbers, pass sales copy, 'the resort lists/offers/bills itself/pitches'. "
+    "Prefer one concrete fact in a sentence over three nouns in a row. "
+    "If NOTES are mostly amenity copy, write a short page rather than emptying them. "
 )
 
 _TICKETS_ASIDE_RULE = (
@@ -313,6 +320,7 @@ def write_draft(
         "You are the writer. Follow OUTLINE order. Use only NOTES. "
         "Write one continuous article. Each paragraph must hand off to the next so the page reads as one piece, "
         "not as disconnected fact blocks. End a paragraph so the next beat can begin without a hard reset. "
+        + _VOICE_RULE
         + _angle_rule(angle)
         + merge
         + _STORY_ORDER_RULE
@@ -322,6 +330,7 @@ def write_draft(
         "Prefer notes about who skied there, the club, where to stay, night riding, and the on-mountain scene. "
         "Keep the opening year in the history paragraph. "
         "Cut a nearby golf club, banquet hall, or event-space detail before you cut the drive, the year, or who it is for. "
+        + "Prefer a coherent page under the character maximum over listing leftover facts to fill the plate. "
         + length_rule
         + _SELECT_NOTES_RULE
         + "Do not add years, prices, pass names, or places that are not in NOTES. "
@@ -373,8 +382,8 @@ def critique_draft(
         length_fix = "One fix must say which sentences or paragraph to cut to get under every maximum. "
     elif bedrock._copy_under_min(measured, goal):
         length_fix = (
-            "Do not ask for a cut. One fix may name an unused *story* NOTES item to add. "
-            "Do not ask to add catalog leftover (rates, deals, phones, amenity dimensions). "
+            "Do not ask for a cut. Do not ask to paste leftover NOTES. "
+            "A short visit story is better than a longer list. "
         )
     else:
         length_fix = "The length is in range. Do not ask for a cut or an addition. "
@@ -462,7 +471,7 @@ def edit_draft(
         "Replace em dashes and spaced hyphen asides with commas, periods, or parentheses. "
         + _TICKETS_ASIDE_RULE
         + _GROUNDING_RULE
-        + " Never invent facts to reach length. Keep NOTES detail instead of cutting it. "
+        + " Never invent facts to reach length. Cut catalog lists before you cut the visit story. "
         "The page title is already the resort name, and the fact block already lists lifts, trails, and vertical drop. "
         "If the draft opens with the resort name, the state, or the country, rewrite the opening. Do not repeat those mountain facts. "
         "Plain paragraphs only, one blank line between paragraphs. No title, no markdown. "
@@ -623,9 +632,10 @@ def rewrite_draft(
     system = (
         "You rewrite the edited draft as one atlas article. "
         "Follow OUTLINE order. "
+        + _VOICE_RULE
         + _angle_rule(angle)
         + merge
-        + "Keep the visit story. Do not pull leftover catalog NOTES into the rewrite. Do not add facts. "
+        + "Keep the visit story. Do not pull leftover NOTES into the rewrite to fill space. Do not add facts. "
         + _STORY_ORDER_RULE
         + _TICKETS_ASIDE_RULE
         + "Weave a through-line: each paragraph must hand off to the next. "
@@ -687,7 +697,7 @@ def write_by_section(
             f"You are the writer. Write one paragraph of about {room} characters "
             f"(stay between {max(180, room - 80)} and {room + 120}). "
             f"The paragraph covers only this topic: {section}. "
-            "Keep the extra clauses in these NOTES. Do not summarize them into one sentence. "
+            "Paraphrase. Do not list the NOTES in order. "
             + _STYLE
             + "Plain prose. No title, no markdown, no bullet list. "
             + _GROUNDING_RULE
@@ -755,23 +765,8 @@ def produce_draft(
 
 
 def _stitch_unused_notes(text: str, leftover: list[dict[str, Any]], tier: str) -> str:
-    """Append leftover *story* notes when the plate is short. Catalog notes stay out."""
-    leftover = [note for note in leftover if not is_catalog_note(note)]
-    if not leftover:
-        return text
-    goal = bedrock.copy_goal_for_tier(tier)
-    paras = list(bedrock._paragraphs(text)) if str(text or "").strip() else []
-    for note in leftover:
-        body = str(note.get("text") or "").strip()
-        if not body:
-            continue
-        if body[-1] not in ".!?":
-            body += "."
-        paras.append(body)
-        joined = "\n\n".join(paras)
-        if not bedrock._copy_under_min(bedrock.measure_copy(joined, tier), goal):
-            break
-    return "\n\n".join(paras)
+    """Do not paste leftover NOTES onto the page. A short essay beats a note dump."""
+    return text
 
 
 def length_control_loop(
@@ -786,54 +781,12 @@ def length_control_loop(
     timeout: float,
     passes: int = 4,
 ) -> tuple[str, str | None, list[dict[str, Any]]]:
-    """Ask the editor to use leftover notes. Stop when the page is long enough or the notes run out."""
-    text = draft
-    for _ in range(max(0, passes)):
-        if short_reason_for(text, notes, tier) is None:
-            return text, None, unused_notes(text, notes)
-        leftover = unused_notes(text, notes)
-        if not leftover:
-            return text, "facts_exhausted", []
-        longer = extend_draft(
-            text,
-            leftover,
-            resort_label=resort_label,
-            tier=tier,
-            base_url=base_url,
-            model=model,
-            num_ctx=num_ctx,
-            timeout=timeout,
-        )
-        if bedrock._char_count(longer) <= bedrock._char_count(text):
-            stitched = _fit_to_layout(
-                _strip_ungrounded(
-                    _stitch_unused_notes(text, leftover, tier),
-                    notes,
-                    tier,
-                    resort_label,
-                ),
-                tier,
-            )
-            if bedrock._char_count(stitched) > bedrock._char_count(text):
-                text = stitched
-                break
-            return text, "writer_underused_notes", leftover
-        text = longer
-    leftover = unused_notes(text, notes)
-    if short_reason_for(text, notes, tier) and leftover:
-        stitched = _fit_to_layout(
-            _strip_ungrounded(
-                _stitch_unused_notes(text, leftover, tier),
-                notes,
-                tier,
-                resort_label,
-            ),
-            tier,
-        )
-        if bedrock._char_count(stitched) > bedrock._char_count(text):
-            text = stitched
-    reason = short_reason_for(text, notes, tier)
-    return text, reason, unused_notes(text, notes)
+    """Do not pad a short essay with leftover NOTES. Voice beats the print minimum."""
+    leftover = unused_notes(draft, notes)
+    reason = short_reason_for(draft, notes, tier)
+    if reason == "writer_underused_notes":
+        reason = None
+    return draft, reason, leftover
 
 
 def finish_prose(

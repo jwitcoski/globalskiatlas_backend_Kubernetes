@@ -773,7 +773,7 @@ def run_passes(
         final = draft
     final = finish_prose(final, body_notes, name=name, country=country, state=state, tier=tier)
     # Rewrite is a full extra model call. Skip unless the plate is still short/broken.
-    needs_rewrite = bool(critique.get("fixes")) or short_reason_for(final, body_notes, tier) is not None
+    needs_rewrite = bool(critique.get("fixes"))
     if needs_rewrite:
         print("rewrite: starting", file=sys.stderr, flush=True)
         started_rewrite = time.time()

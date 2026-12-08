@@ -37,7 +37,7 @@ python -m resort_copy.url_refs --sheet scripts/resort_copy/data/active_us_ski_ar
 # - data/canada_ski_resorts.jsonl (ski-ski-ski Western/Eastern Canada province lists)
 ```
 2. **Outline**: LLM outline from notes on a fixed 5-part arc (overview → history → terrain → access → stay). A visitor angle frames the opening: small hills rotate local family / after-work / first-timer; medium rotates student skier / ski-culture local / weekend regular; large is a destination trip. Day-ticket prices are not outline beats.
-3. **Write**: third person through that angle in every paragraph, not only the lead. The writer picks story NOTES (history, who, terrain, access, stay). Catalog leftover (rate sheets, deals, phones, amenity dimensions) stays unused. Duplicate sentences are stripped in code. Append an evergreen `Tickets and passes` note (price band + pass names — no exact dollar amounts).
+3. **Write**: a visit essay in third person through that angle, not a restack of NOTES. Grounding is “facts must be in NOTES,” not “every sentence restates a note.” Short pages beat leftover-note dumps. Duplicate sentences are stripped in code. Append an evergreen `Tickets and passes` note (price band + pass names — no exact dollar amounts).
 4. **Critique + verify**: unsupported claims and clichés, then a third LLM pass that checks each claim against the notes JSON.
 5. **Edit / extend**: apply fixes, fit the print layout, add notes-only material if short.
 

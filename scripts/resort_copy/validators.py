@@ -626,8 +626,6 @@ def deterministic_critique(
             fixes.append(f"Delete the sentence that introduces {claim}.")
     unused = unused_notes(draft, notes)
     report = length_report(draft, tier)
-    if report["short"] and unused:
-        fixes.append("Work unused story NOTES into the page. Leave catalog NOTES unused.")
     return {
         "checker": "deterministic",
         "unsupported": unsupported,

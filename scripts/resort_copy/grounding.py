@@ -15,13 +15,13 @@ from .notes import (
 
 
 _GROUNDING_RULE = (
-    "Every sentence must restate something a NOTES item says. "
-    "Keep the extra clauses, names, and years already in NOTES. Do not summarize a long note into one clause. "
-    "Do not describe weather, snow conditions, scenery, mood, or atmosphere. "
-    "Do not write about fireplaces, cozy lodges, hot cocoa, apres-ski, crisp air, powder, or how the place feels. "
+    "Every proper name, year, distance, and amenity must come from NOTES. "
+    "Paraphrase and compress. Do not restack a note's clauses in order. "
+    "Connective tissue is allowed when it only relates two NOTES facts (why the drive matters, who the year is for). "
     "Do not invent trail names, lifts, restaurants, events, or amenities. "
-    "If unused story NOTES remain, you may use them. Catalog leftover (rates, deals, phones, waterpark specs) stays unused. "
-    "A shorter page is correct when the leftover NOTES are catalog. Padding with facts that are not in NOTES is wrong."
+    "Do not write brochure mood (cozy, nestled, powder days, how it feels). "
+    "A shorter page is correct. Do not pad with leftover NOTES to hit a character count. "
+    "Catalog leftover (rates, deals, phones, amenity dimensions) stays unused. "
 )
 
 
