@@ -89,8 +89,25 @@ _SELECT_NOTES_RULE = (
     "and the current beat. Leave the rest unused. "
     "Do not copy rate sheets, phone numbers, deal codes, waterpark dimensions, cabana sizes, "
     "or 'book now' lines into the body. "
+    "Do not write statewide encyclopedia (Keystone State, other resorts in a directory, "
+    "OnTheSnow star categories, who is buying ski areas in the state) unless the note is "
+    "about THIS hill. "
     "It is correct to finish under the character maximum if the leftover notes are catalog. "
     "Do not add a paragraph just because a note exists. "
+)
+
+_VOICE_EXAMPLE = (
+    "STYLE EXAMPLE (a different hill; copy the voice, never the places or facts):\n"
+    "The winter habit at this hill is a town one. The lot is five minutes off the interstate, "
+    "close enough that a local can arrive after work. The big cities are about two hours out. "
+    "Midweek belongs to people who live here, and Saturday belongs to the highway.\n\n"
+    "It is a day hill, not a destination. Weekends fill up. Snowfall is on the light side, "
+    "so the place runs on what it can make and what a regular will accept. The people who "
+    "keep coming are clocking a season, not shopping a ranked list of neighbors.\n\n"
+    "Beginners land in the ski school. The same base has a lodge bar after the last run, "
+    "and tubing on weekends, when the visiting cars are already here. None of that is a "
+    "second mountain. It is how the hill stays busy when the snow is thin.\n"
+    "END EXAMPLE. Now write THIS resort from NOTES only, in that voice.\n"
 )
 
 
@@ -345,12 +362,13 @@ def write_draft(
         + bedrock._BANNED_TRAVEL_CLICHES_RULE
         + " "
         + bedrock._ATLAS_PROSE_LEADIN_RULE
+        + " "
+        + _VOICE_EXAMPLE
     )
     user = (
         f"Resort: {resort_label}\nANGLE: {angle.get('label')}\n\n"
         f"OUTLINE:\n{json.dumps(beats, ensure_ascii=False)}\n\n"
-        + (f"PAGE BRIEF:\n{brief}\n\n" if brief else "")
-        + f"NOTES:\n{json.dumps(notes, ensure_ascii=False)}\n"
+        f"NOTES:\n{json.dumps(notes, ensure_ascii=False)}\n"
     )
     raw = ollama_chat(
         base_url=base_url,
@@ -649,12 +667,13 @@ def rewrite_draft(
         + _GROUNDING_RULE
         + " "
         + bedrock._BANNED_TRAVEL_CLICHES_RULE
+        + " "
+        + _VOICE_EXAMPLE
     )
     user = (
         f"Resort: {resort_label}\nANGLE: {angle.get('label')}\n\n"
         f"OUTLINE:\n{json.dumps(beats, ensure_ascii=False)}\n\n"
-        + (f"PAGE BRIEF:\n{brief}\n\n" if brief else "")
-        + f"NOTES:\n{json.dumps(notes, ensure_ascii=False)}\n\n"
+        f"NOTES:\n{json.dumps(notes, ensure_ascii=False)}\n\n"
         f"EDITED DRAFT:\n{draft}\n"
     )
     raw = ollama_chat(

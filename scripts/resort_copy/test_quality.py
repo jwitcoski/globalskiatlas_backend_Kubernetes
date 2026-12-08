@@ -333,6 +333,14 @@ class LengthAndCriticTests(unittest.TestCase):
         }
         self.assertTrue(is_catalog_note(cabana))
         self.assertTrue(is_catalog_note(deal))
+        self.assertTrue(
+            is_catalog_note(
+                {
+                    "topic": "scene",
+                    "text": "Pennsylvania played a vital role as the Keystone State. OnTheSnow lists Blue and Camelback.",
+                }
+            )
+        )
         self.assertFalse(is_catalog_note(history))
         self.assertEqual(story_notes([cabana, deal, history]), [history])
         self.assertFalse(

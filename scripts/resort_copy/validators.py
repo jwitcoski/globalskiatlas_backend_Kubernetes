@@ -483,14 +483,26 @@ _CATALOG_NOTE = re.compile(
     re.IGNORECASE,
 )
 _ASIDE_TOPICS = frozenset({"price", "prices", "pass", "passes"})
+_ROUNDUP_NOTE = re.compile(
+    r"(?:"
+    r"keystone state|onthesnow|shopping spree|"
+    r"variety,? they say|spice of skiing|"
+    r"listed alongside|breed generations of skiers|"
+    r"ranked list of top ski resorts|"
+    r"comparison table"
+    r")",
+    re.IGNORECASE,
+)
 
 
 def is_catalog_note(note: dict[str, Any]) -> bool:
-    """Rate sheets, deals, phone trees, waterpark specs — harvest them, do not write them."""
+    """Rate sheets, deals, roundups, phone trees — harvest them, do not write them."""
     topic = str(note.get("topic") or "").lower()
     if topic in _ASIDE_TOPICS:
         return True
     text = str(note.get("text") or "")
+    if _ROUNDUP_NOTE.search(text):
+        return True
     return bool(_CATALOG_NOTE.search(text))
 
 
