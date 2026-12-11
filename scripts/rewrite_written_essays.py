@@ -26,10 +26,10 @@ from resort_copy.writing import (  # noqa: E402
 )
 
 ROOT = Path(os.environ.get("REWRITE_SRC", "/home/lola/ski/output/ollama_resort_copy"))
-DEST = Path(os.environ.get("REWRITE_DEST", str(ROOT / "rewritten")))
+DEST = Path(os.environ.get("REWRITE_DEST", str(ROOT / "rewritten_v2")))
 CURRENT = Path("/home/lola/ski/current_region")
 MODEL = os.environ.get("REWRITE_MODEL", "deepseek/deepseek-v4.1-flash-1017")
-PASS_ID = "visitor_v1"
+PASS_ID = "visitor_v2"
 SKIP_NAMES = {"test50.jsonl"}
 SKIP_SUBSTR = ("nemotron",)
 
@@ -86,7 +86,7 @@ def _rewrite_row(row: dict) -> dict | None:
     label = str(row.get("resort_label") or "")
     tier = str(row.get("tier") or "small")
     wid = str(row.get("winterSportsId") or row.get("winter_sports_id") or "")
-    angle = visitor_angle(tier, winter_sports_id=wid, resort_label=label)
+    angle = visitor_angle(tier, winter_sports_id=wid, resort_label=label, brief=row.get("page_brief") or "")
     beats = row.get("outline") or default_visitor_beats(row.get("page_brief") or "", 5, angle=angle)
     parts = [p.strip() for p in label.split(",")]
     name = parts[0] if parts else label

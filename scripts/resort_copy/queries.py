@@ -215,6 +215,11 @@ _TOPIC_QUERY = {
     "rentals": '{q} ski rentals OR "rental shop" OR "snowboard rental"',
     "ski_instructors": '{q} "ski school" OR "ski instructor" OR "ski lessons"',
     "snowtubing": '{q} "snow tubing" OR "tube park"',
+    "terrain_park": '{q} ski "terrain park" OR freestyle OR slopestyle',
+    "snowmaking": '{q} ski snowmaking OR "snow guns"',
+    "childcare": '{q} ski childcare OR "kids club" OR daycare',
+    "nordic": '{q} ski nordic OR "cross-country" trails',
+    "glacier": '{q} ski "glacier skiing" OR glacier',
 }
 
 

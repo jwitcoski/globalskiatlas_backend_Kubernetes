@@ -96,6 +96,27 @@ _STICKIES: tuple[Sticky, ...] = (
         ("rentals",),
     ),
     Sticky(
+        "terrain_park",
+        "other",
+        "Does {name} have a terrain park, freestyle park, or slopestyle course? "
+        "Name the park if stated; only if a page says yes or no clearly.",
+        ("terrain", "terrain_park"),
+    ),
+    Sticky(
+        "childcare",
+        "other",
+        "Does {name} offer childcare, a kids club, daycare, or babysitting "
+        "for young children? Only if a page says.",
+        ("school", "childcare"),
+    ),
+    Sticky(
+        "nordic_glacier",
+        "other",
+        "Does {name} have nordic or cross-country ski trails, or glacier "
+        "skiing? Only if a page says.",
+        ("terrain", "nordic", "glacier"),
+    ),
+    Sticky(
         "lodging",
         "lodging",
         "What lodging is at or near {name}? Hotels, village, ski-in ski-out, pools, or nightly rates if stated.",
@@ -164,7 +185,8 @@ _STICKIES: tuple[Sticky, ...] = (
 )
 
 
-_TIER_STICKY_COUNT = {"small": 10, "medium": 16, "large": 22}
+# Large stays below the 22-note write floor (config.write_floor_for).
+_TIER_STICKY_COUNT = {"small": 12, "medium": 18, "large": 21}
 # When a region pantry already seeded research, sticky is diminishing returns.
 _TIER_STICKY_COUNT_LEAN = {"small": 4, "medium": 6, "large": 8}
 

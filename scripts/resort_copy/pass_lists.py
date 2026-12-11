@@ -19,7 +19,7 @@ from urllib.parse import urljoin, urlparse
 import urllib.request
 
 from .config import output_path
-from .entity import GENERIC_WORDS, squash
+from .entity import GENERIC_WORDS, name_tokens, squash
 from .pass_chips import PASS_CHIPS, PASS_COLUMNS, PassChip, reload_catalog
 from .web_fetch import _fetch_archived, _fetch_html
 
@@ -160,9 +160,15 @@ def _walk_json_names(node: Any, found: list[str]) -> None:
             _walk_json_names(item, found)
 
 
+_JUNK_LISTED = re.compile(r"https?://|www\.|\.(?:com|org|net|ski|ch|at|eu)\b", re.IGNORECASE)
+
+
 def _clean_listed_name(name: str) -> str:
     label = re.sub(r"\s+", " ", (name or "").strip())
+    label = label.strip("*_`\"'").strip()
     label = _PLACE_TAIL.sub("", label).strip()
+    if _JUNK_LISTED.search(label):
+        return ""
     return label
 
 
@@ -338,12 +344,16 @@ def atlas_index(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if local and local != name:
             aliases.append(local)
         keys = {squash(core_name(alias)) for alias in aliases if squash(core_name(alias))}
-        # Epic lists "Okemo"; atlas is "Okemo Mountain". Index the leading name token.
+        # Epic lists "Okemo"; atlas is "Okemo Mountain". Index the leading
+        # name token separately: token keys match exactly only (a prefix
+        # bonus against a bare token key bogus-matches "northstar" ->
+        # the "north" token of North Corridor Trail).
+        token_keys: set[str] = set()
         for alias in aliases:
             token = re.split(r"\s+", core_name(alias).strip())[0] if core_name(alias).strip() else ""
             token_key = squash(token)
             if token_key and len(token_key) >= 4 and token_key not in GENERIC_WORDS:
-                keys.add(token_key)
+                token_keys.add(token_key)
         indexed.append(
             {
                 "winter_sports_id": wid,
@@ -352,6 +362,8 @@ def atlas_index(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "state": str(row.get("state") or "").strip(),
                 "country": str(row.get("country") or "").strip(),
                 "keys": keys,
+                "token_keys": token_keys,
+                "tokens": set(name_tokens(name)) | set(name_tokens(local)),
                 "row": row,
             }
         )
@@ -362,17 +374,28 @@ def _score_pair(listed: str, atlas: dict[str, Any]) -> float:
     listed_core = squash(core_name(listed))
     if not listed_core:
         return 0.0
+    # Every distinctive listed word appears in the atlas name
+    # ("Stevens Pass" -> stevens/pass in "Stevens Pass Ski Area").
+    # Two-token minimum: a lone common token ("city") must not bonus-match.
+    listed_tokens = set(name_tokens(listed))
+    if len(listed_tokens) >= 2 and listed_tokens <= (atlas.get("tokens") or set()):
+        return 0.96
+    if listed_core in atlas["keys"] or listed_core in (atlas.get("token_keys") or set()):
+        return 1.0
     best = 0.0
+    # Prefix containment against full-name keys, either direction: "breck"
+    # in "breckenridge", "okemo" in "okemomountain", atlas "eldora" in
+    # listed "eldoramountain". Suffix containment false-matches
+    # ("northstar" vs token key "star" -> North Corridor Trail, 0.94).
     for key in atlas["keys"]:
-        if listed_core == key:
-            return 1.0
-        if listed_core in key or key in listed_core:
-            shorter, longer = (listed_core, key) if len(listed_core) <= len(key) else (key, listed_core)
-            if shorter in GENERIC_WORDS:
-                continue
-            # "okemo" vs "okemomountain" — short destination-list names are common.
-            if len(shorter) >= 4 and (longer.startswith(shorter) or longer.endswith(shorter)):
-                best = max(best, 0.94)
+        shorter, longer = (listed_core, key) if len(listed_core) <= len(key) else (key, listed_core)
+        if (
+            len(shorter) >= 4
+            and shorter not in GENERIC_WORDS
+            and longer.startswith(shorter)
+        ):
+            best = max(best, 0.94)
+    for key in atlas["keys"] | (atlas.get("token_keys") or set()):
         best = max(best, SequenceMatcher(None, listed_core, key).ratio())
     return best
 
@@ -380,7 +403,7 @@ def _score_pair(listed: str, atlas: dict[str, Any]) -> float:
 def _atlas_key_index(atlas: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
     by_key: dict[str, list[dict[str, Any]]] = {}
     for item in atlas:
-        for key in item.get("keys") or set():
+        for key in (item.get("keys") or set()) | (item.get("token_keys") or set()):
             by_key.setdefault(key, []).append(item)
     return by_key
 
@@ -457,8 +480,18 @@ def merge_rosters(
     return merged
 
 
-def write_rosters(merged: list[dict[str, Any]], directory: Path = ROSTER_DIR) -> Path:
+def write_rosters(
+    merged: list[dict[str, Any]],
+    directory: Path = ROSTER_DIR,
+    harvested_keys: set[str] | None = None,
+) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
+    # Drop stale per-pass files for chips harvested this run (including
+    # zero-row harvests) so file presence reliably means "harvested now".
+    for key in harvested_keys or set():
+        stale = directory / f"{key}.jsonl"
+        if stale.is_file():
+            stale.unlink()
     by_pass: dict[str, list[dict[str, Any]]] = {}
     for row in merged:
         by_pass.setdefault(row["pass_key"], []).append(row)
@@ -557,11 +590,38 @@ def write_rosters(merged: list[dict[str, Any]], directory: Path = ROSTER_DIR) ->
     return csv_path
 
 
+def _roster_file(name: str) -> Path:
+    """First existing roster file across the known output locations.
+
+    output_path() resolves to a relative "output/..." when GLOBALS_SKI_OUTPUT
+    is unset (ad-hoc scripts, tests), which silently hid the server rosters.
+    """
+    for cand in (
+        ROSTER_DIR / name,
+        Path("/home/lola/ski/output/pass_rosters") / name,
+        Path("output/pass_rosters") / name,
+    ):
+        if cand.is_file():
+            return cand
+    return ROSTER_DIR / name
+
+
+_ROSTER_CACHE: dict[str, tuple[float, Any]] = {}
+
+
 def load_chip_overlay(path: Path | None = None) -> dict[str, dict[str, Any]]:
-    overlay: dict[str, dict[str, Any]] = {}
-    chip_path = path or (ROSTER_DIR / "chips.jsonl")
+    chip_path = path or _roster_file("chips.jsonl")
     if not chip_path.is_file():
-        return overlay
+        return {}
+    try:
+        mtime = chip_path.stat().st_mtime
+    except OSError:
+        mtime = 0.0
+    cache_key = f"chips:{chip_path}"
+    hit = _ROSTER_CACHE.get(cache_key)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    overlay: dict[str, dict[str, Any]] = {}
     for line in chip_path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
@@ -569,19 +629,30 @@ def load_chip_overlay(path: Path | None = None) -> dict[str, dict[str, Any]]:
         wid = str(item.get("winterSportsId") or item.get("winter_sports_id") or "").strip()
         if wid:
             overlay[wid] = item
+    _ROSTER_CACHE[cache_key] = (mtime, overlay)
     return overlay
 
 
 def load_pass_index(path: Path | None = None) -> dict[str, dict[str, Any]]:
     """winter_sports_id → pass memberships with destination URLs for research."""
-    by_path = path or DEFAULT_BY_ID
+    by_path = path or _roster_file("by_winter_sports_id.json")
     if by_path.is_file():
+        cache_key = f"index:{by_path}"
+        try:
+            mtime = by_path.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        hit = _ROSTER_CACHE.get(cache_key)
+        if hit and hit[0] == mtime:
+            return hit[1]
         try:
             data = json.loads(by_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             data = {}
         if isinstance(data, dict):
-            return {str(k): v for k, v in data.items()}
+            index = {str(k): v for k, v in data.items()}
+            _ROSTER_CACHE[cache_key] = (mtime, index)
+            return index
     # Fall back to chips.jsonl
     out: dict[str, dict[str, Any]] = {}
     for wid, item in load_chip_overlay().items():
@@ -618,6 +689,39 @@ def lookup_pass_memberships(winter_sports_id: str | None) -> list[dict[str, Any]
     return [p for p in passes if isinstance(p, dict) and (p.get("url") or p.get("pass_key"))]
 
 
+_COMPLETE_CACHE: tuple[float | None, set[str]] | None = None
+
+
+def complete_chip_keys() -> set[str]:
+    """Chips whose operator list actually harvested in the current roster build.
+
+    A chip whose live pages failed (Epic's list pages are JS-walled and can
+    harvest zero names) must not assert False for anyone: absence from an
+    empty harvest proves nothing. Presence of a non-empty per-pass roster
+    file (written fresh each build, supplements included) marks completion.
+    """
+    global _COMPLETE_CACHE
+    index_file = _roster_file("by_winter_sports_id.json")
+    try:
+        stamp = index_file.stat().st_mtime
+    except OSError:
+        stamp = None
+    if _COMPLETE_CACHE is not None and _COMPLETE_CACHE[0] == stamp:
+        return _COMPLETE_CACHE[1]
+    keys: set[str] = set()
+    for chip in PASS_CHIPS:
+        if not chip.list_urls:
+            continue
+        roster = _roster_file(f"{chip.key}.jsonl")
+        try:
+            if roster.is_file() and roster.stat().st_size > 2:
+                keys.add(chip.key)
+        except OSError:
+            continue
+    _COMPLETE_CACHE = (stamp, keys)
+    return keys
+
+
 def apply_overlay(amenities: dict[str, Any], winter_sports_id: str, overlay: dict[str, dict[str, Any]] | None = None) -> None:
     item = (overlay or load_chip_overlay()).get(str(winter_sports_id or "").strip())
     if not item:
@@ -627,9 +731,15 @@ def apply_overlay(amenities: dict[str, Any], winter_sports_id: str, overlay: dic
     asserted = [key for key in PASS_COLUMNS if item.get(key) is True]
     if not asserted:
         return
-    # Roster truth wins: set listed passes true and clear conflicting mega-pass chips.
+    # Roster truth wins for chips that harvested this build: set listed
+    # passes true and clear conflicting chips. Incomplete chips (empty
+    # harvest) are left untouched rather than falsely cleared.
+    complete = complete_chip_keys()
     for key in PASS_COLUMNS:
-        amenities[key] = True if key in asserted else False
+        if key in asserted:
+            amenities[key] = True
+        elif key in complete:
+            amenities[key] = False
 
 
 def _load_jsonl_supplement(path: Path, *, default_pass_key: str | None = None, default_pass_label: str | None = None) -> list[dict[str, str]]:
@@ -676,6 +786,42 @@ def _load_parquet(path: Path) -> list[dict[str, Any]]:
     return [row.to_dict() for _, row in frame.iterrows()]
 
 
+def _corpus_atlas_rows() -> list[dict[str, Any]]:
+    """Resorts the copy walker already harvested but the GIS parquet lacks
+    (Sunday River, Taos, Snoqualmie...). Their memberships are only usable
+    once the wid exists in the atlas index the matcher runs against."""
+    src = output_path("ollama_resort_copy")
+    if not src.is_dir():
+        return []
+    rows: dict[str, dict[str, Any]] = {}
+    for path in sorted(src.glob("*.jsonl")):
+        try:
+            lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            wid = str(item.get("winterSportsId") or item.get("winter_sports_id") or "").strip()
+            label = str(item.get("resort_label") or item.get("resort") or "").strip()
+            if not wid or not label:
+                continue
+            parts = [part.strip() for part in label.split(",") if part.strip()]
+            rows[wid] = {
+                "english_name": parts[0],
+                "name": parts[0],
+                "winter_sports_id": wid,
+                "state": parts[1] if len(parts) > 2 else "",
+                "country": parts[-1] if len(parts) > 1 else "",
+            }
+    return list(rows.values())
+
+
 def main(argv: list[str] | None = None) -> int:
     reload_catalog()
     parser = argparse.ArgumentParser(description=__doc__)
@@ -706,9 +852,19 @@ def main(argv: list[str] | None = None) -> int:
         if extra:
             print(f"pass supplements: {len(extra)} listed names", file=sys.stderr)
             listed.extend(extra)
-    atlas_rows = _load_parquet(args.parquet) if args.parquet.is_file() else []
+    parquet_rows = _load_parquet(args.parquet) if args.parquet.is_file() else []
+    seen_wids = {
+        str(r.get("winter_sports_id") or r.get("winterSportsId") or "").strip() for r in parquet_rows
+    }
+    corpus_only = [r for r in _corpus_atlas_rows() if r["winter_sports_id"] not in seen_wids]
+    atlas_rows = parquet_rows + corpus_only
+    print(
+        f"atlas rows: {len(parquet_rows)} parquet + {len(corpus_only)} corpus-only",
+        file=sys.stderr,
+    )
     merged = merge_rosters(listed, atlas_rows)
-    path = write_rosters(merged, args.out)
+    processed = {chip.key for chip in chips} | {row["pass_key"] for row in listed}
+    path = write_rosters(merged, args.out, harvested_keys=processed)
     matched = sum(1 for row in merged if row.get("status") == "matched")
     linked = len(json.loads((args.out / "by_winter_sports_id.json").read_text(encoding="utf-8"))) if (args.out / "by_winter_sports_id.json").is_file() else 0
     print(f"matched {matched}/{len(merged)} rows; {linked} atlas resorts linked -> {path}", file=sys.stderr)

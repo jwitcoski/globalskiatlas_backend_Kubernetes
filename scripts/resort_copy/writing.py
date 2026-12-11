@@ -27,6 +27,8 @@ from .validators import (
     deterministic_critique,
     drop_duplicate_sentences,
     drop_foreign_sentences,
+    drop_narrator_sentences,
+    drop_stat_sentences,
     even_paragraphs,
     fold_stub_sentences,
     note_chars,
@@ -42,23 +44,25 @@ _STYLE = (
     "Do not use nestled, hidden gem, world-class, or other brochure cliches. "
     "Use only facts from NOTES. If a fact is missing, leave it out. "
     "Do not state superlatives or review-style praise as fact. "
-    "Write in first person as the assigned visitor. Do not lecture the reader as you or your. "
+    "Write in third person about the hill. Do not invent a narrator, a trip, a stay, a conversation, or a feeling. "
+    "Use second person only for a practical instruction NOTES support (buy online in advance, carry the pass on the left side). "
     "Do not use em dashes or spaced hyphens as asides (no — and no phrase - like this - in the middle of a sentence). "
     "Prefer commas, periods, or parentheses instead. "
 )
 
 _VOICE_RULE = (
-    "This is an essay, not a harvest dump. Write a visit: who comes, why the hill is the shape it is, "
-    "how they get there, where they sleep. One thread through the five parts. "
-    "Each paragraph should advance that visit, not open a new catalog heading. "
-    "Forbidden in the body: stacked offers (skiing, golf, dining, and lodging), square-footage and capacity lists, "
-    "SMS short codes, parking-spot numbers, pass sales copy, 'the resort lists/offers/bills itself/pitches'. "
+    "This is an essay in third person, not a harvest dump and not a travel diary. "
+    "Lead with the strongest material in NOTES (the PAGE FORM), then cover only the parts NOTES support, in outline order. "
+    "One thread through the page: each paragraph should advance the same subject, not open a new catalog heading. "
+    "Forbidden in the body: an invented narrator, trip, stay, conversation, or feeling; stacked offers (skiing, golf, dining, and lodging); "
+    "square-footage and capacity lists, SMS short codes, parking-spot numbers, pass sales copy; "
+    "trail, lift, acreage, or vertical totals (the fact block already prints database stats). "
     "Prefer one concrete fact in a sentence over three nouns in a row. "
-    "If NOTES are mostly amenity copy, write a short page rather than emptying them. "
-    "Each paragraph is 3 to 5 full sentences of similar length. Do not write a long opener and then stub paragraphs. "
+    "If NOTES are thin or mostly amenity copy, write a short page rather than emptying them or inventing a visit. "
+    "Paragraphs may be uneven; match length to the material instead of forcing equal blocks. "
     "A sentence has a subject, a verb, and a detail from NOTES. "
-    "Do not use a fragment as its own sentence (no 'The regulars know.' 'They know the timing.' 'We have that.'). "
-    "If a beat is thin, fold it into the last paragraph instead of a two-word closer. "
+    "Do not use a fragment as its own sentence (no 'The regulars know.' 'They know the timing.'). "
+    "If a beat is thin, fold it into a neighbouring paragraph instead of a two-word closer. "
 )
 
 _TICKETS_ASIDE_RULE = (
@@ -68,14 +72,16 @@ _TICKETS_ASIDE_RULE = (
 )
 
 _STORY_ORDER_RULE = (
-    "Body order is always five parts: overview, history, terrain "
-    "(fold night riding into terrain when NOTES have it), access, then stay and scene. "
+    "Body order follows OUTLINE. The outline may open with overview, history, terrain, "
+    "access, or stay, whichever NOTES support most strongly for this PAGE FORM. "
+    "Skip parts NOTES do not support rather than forcing a full template "
+    "(fold night riding into terrain when NOTES have it). "
 )
 
 _SMALL_MERGE_RULE = (
-    "This is a small plate (2–3 paragraphs). Cover all five story parts by merging "
-    "adjacent parts: typically overview+history, then terrain, then access+stay. "
-    "Do not drop a part that NOTES support. "
+    "This is a small plate (2-3 paragraphs). Cover the parts NOTES support and merge "
+    "thin parts into a neighbouring paragraph. A short page is correct when NOTES "
+    "are thin; do not invent a part to complete a template. "
 )
 
 
@@ -83,10 +89,10 @@ def _angle_rule(angle: dict[str, str] | None) -> str:
     if not angle:
         return ""
     return (
-        f"You are the writer: {angle.get('label')}. {angle.get('brief')} "
-        "The whole page is in first person as this person (I, we). "
-        "Do not invent a childhood, a powder day, or a feeling NOTES do not support. "
-        "Open as this person would, not as a stock resort overview. "
+        f"PAGE FORM: {angle.get('label')}. {angle.get('brief')} "
+        "Shape the whole page to this form: open with the strongest material, "
+        "cover only the parts NOTES support, and skip unsupported parts instead of forcing a template. "
+        "Write in third person about the hill. Do not invent a narrator, a trip, a stay, a conversation, or a feeling. "
     )
 
 
@@ -104,18 +110,20 @@ _SELECT_NOTES_RULE = (
 
 _VOICE_EXAMPLE = (
     "STYLE EXAMPLE (a different hill; copy how a person talks, never the places):\n"
-    "I can get to the lot in five minutes from I-81 after work. New York and Philly are about two hours, "
-    "so weekdays stay quieter and Saturdays fill with people who drove in. I park, ride, and go home the same night.\n\n"
-    "Snow is on the light side, maybe five feet a year, so they make a lot of it and I still buy a pass. "
-    "I come back because the drive is short, not because I am shopping other hills. The kids started in ski school, "
-    "and after the last run we go to the lodge bar. Tubing is weekends only, when those extra cars are already here.\n"
-    "END EXAMPLE. Now write THIS resort from NOTES only, as the visitor you were assigned.\n"
+    "The lot is five minutes from the interstate, and the two nearest cities are about two hours away, "
+    "so weekdays stay quieter and Saturdays fill with people who drove in for the day. "
+    "The hill leans intermediate, with snowmaking on the main faces and a small lodge that fills at lunch.\n\n"
+    "Snow is on the light side, maybe five feet a year, so snowmaking carries the early season "
+    "and the pass is priced for people who ski twenty days a year. "
+    "The carpet lift and the low-angle trails near the base serve families and first-time skiers, "
+    "while experienced skiers lap the upper chair. Tubing runs on weekends only, when those extra cars are already here.\n"
+    "END EXAMPLE. Now write THIS resort from NOTES only, in third person, in the PAGE FORM you were assigned.\n"
 )
 
 # Distilled from blader/humanizer (Wikipedia: Signs of AI writing). Full skill:
 # .cursor/skills/humanizer/SKILL.md
 _HUMANIZE_RULE = (
-    "Sound like a person talking about a hill they actually ski, not like a caption. "
+    "Sound like a person writing about a hill in plain third-person prose, not like a caption and not like a travel diary. "
     "Every sentence must add a fact. Kill these on sight: not-X-but-Y; one-line closers "
     "('that is the real win', 'that is the bargain', 'what holds it together'); "
     "sayings that sound deep ('at its core', 'the winter habit', 'Saturday belongs to the highway', "
@@ -159,33 +167,47 @@ def tickets_passes_aside(
     if generality:
         bits.append(f"Typical day tickets are {generality}")
         seen.add(generality.lower())
+    money = re.compile(r"[$€£¥]|\b(?:usd|eur|cad|gbp)\s?\d|\d[\d,]*\s?(?:usd|eur|cad|gbp)\b", re.I)
+
+    def evergreen_sentences(text: str) -> list[str]:
+        # The aside is evergreen: keep only sentences with no exact price and
+        # no program/race price. A pass sentence next to a $859 add-on price
+        # keeps the pass half and drops the sales-copy half.
+        kept: list[str] = []
+        for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
+            sentence = sentence.strip()
+            if not sentence or money.search(sentence) or is_program_or_race_price(sentence):
+                continue
+            kept.append(sentence.rstrip("."))
+        return kept
+
     for note in notes:
         topic = str(note.get("topic") or "").lower()
         text = str(note.get("text") or "").strip()
         if not text:
             continue
-        # Keep pass membership lines; drop exact currency amounts.
-        if re.search(r"[$€£¥]|\b(?:usd|eur|cad|gbp)\s?\d|\d[\d,]*\s?(?:usd|eur|cad|gbp)\b", text, re.I):
-            if not _PASS_PRODUCT_RE.search(text):
-                continue
-        if is_program_or_race_price(text):
-            continue
         if topic in _PRICE_NOTE_TOPIC or _PASS_PRODUCT_RE.search(text):
             if topic in {"price", "prices"} and not _PASS_PRODUCT_RE.search(text):
                 continue
-            key = re.sub(r"\s+", " ", text.lower())[:160]
-            if key in seen:
-                continue
-            seen.add(key)
-            bits.append(text.rstrip("."))
+            for sentence in evergreen_sentences(text):
+                key = re.sub(r"\s+", " ", sentence.lower())[:160]
+                if key in seen:
+                    continue
+                seen.add(key)
+                bits.append(sentence)
     if key_points:
         for item in key_points.get("pass_products") or []:
             if not isinstance(item, dict):
                 continue
             value = str(item.get("value") or "").strip()
-            if value and value.lower() not in seen:
-                seen.add(value.lower())
-                bits.append(f"Multi-mountain pass: {value}")
+            # Pass products should be short names ("Ikon"); long scraped
+            # paragraphs (own-pass price schedules etc.) do not belong here.
+            if not value or len(value) > 60 or money.search(value):
+                continue
+            label = f"Multi-mountain pass: {value}"
+            if label.lower() not in seen:
+                seen.add(label.lower())
+                bits.append(label)
     if not bits:
         return ""
     body = ". ".join(bits[:6])
@@ -234,14 +256,16 @@ def outline_beats(
         "You are the outline pass. Plan the PAGE from NOTES as one atlas article. "
         "Output one JSON object and nothing else. "
         '{"beats":["short beat, 18 words or fewer"]}. '
-        f"There are five story parts in this order: overview, history, terrain, access, stay. "
-        f"Use at most {cap} beats. "
-        "The first beat MUST open through the visitor angle using a hook that appears in NOTES, "
+        "The story parts are overview, history, terrain, access, and stay. "
+        "Order them by PAGE FORM: open with whichever part NOTES support most strongly, "
+        "then the rest in a sensible sequence. "
+        f"Use at most {cap} beats, and fewer when NOTES are thin (a thin page gets two or three beats, not five). "
+        "The first beat MUST use the strongest hook that appears in NOTES for this PAGE FORM, "
         "not a generic 'this is a family hill' line. "
         + _angle_rule(angle)
         + "Do not create a beat for day-ticket prices or pass products. "
         "Each beat is a story job, not a topic label. Use only NOTES. Do not add facts. "
-        "Skip a later part only when NOTES have nothing for it. Keep overview. "
+        "Skip any part NOTES do not support. Keep overview unless the PAGE FORM leads elsewhere. "
         "The page title is already the resort name."
     )
     material = brief.strip() if brief and brief.strip() else json.dumps(notes, ensure_ascii=False)
@@ -347,11 +371,11 @@ def write_draft(
     length_rule = bedrock.layout_instruction(key) + " "
     angle = angle or visitor_angle(tier, resort_label=resort_label)
     merge = _SMALL_MERGE_RULE if key == "small" else (
-        "Write four or five paragraphs of similar weight, each 3 to 5 full sentences. "
+        "Write in full paragraphs whose length follows the material; do not force equal blocks. "
         "If a story part has little in NOTES, merge it into a neighbor. No stub paragraphs. "
     )
     system = (
-        "You are the assigned visitor writing the atlas page. Follow OUTLINE order. Use only NOTES. "
+        "You are the atlas writer writing in third person. Follow OUTLINE order. Use only NOTES. "
         "Write one continuous article. Each paragraph must hand off to the next so the page reads as one piece, "
         "not as disconnected fact blocks. End a paragraph so the next beat can begin without a hard reset. "
         + _VOICE_RULE
@@ -365,6 +389,7 @@ def write_draft(
         "Keep the opening year in the history paragraph. "
         "Cut a nearby golf club, banquet hall, or event-space detail before you cut the drive, the year, or who it is for. "
         + "Prefer a coherent page under the character maximum over listing leftover facts to fill the plate. "
+        + "If NOTES are thin, finish well under the length range rather than padding or inventing material. "
         + length_rule
         + _SELECT_NOTES_RULE
         + "Do not add years, prices, pass names, or places that are not in NOTES. "
@@ -419,8 +444,10 @@ def humanize_draft(
         return draft
     angle = angle or visitor_angle(tier, resort_label=resort_label)
     system = (
-        "Rewrite DRAFT so it sounds like the assigned visitor talking, not like AI. "
+        "Rewrite DRAFT so it reads as plain third-person prose by a person, not like AI and not like a travel diary. "
         "Keep every name, year, distance, and place. Do not add facts. "
+        "Delete sentences that narrate an invented visit (a trip taken, a stay, a conversation, a feeling) instead of rewriting them into third person. "
+        "Delete trail, lift, acreage, and vertical totals; the fact block already prints database stats. "
         "Return only the rewritten essay. No list of tells. "
         + _angle_rule(angle)
         + _HUMANIZE_RULE
@@ -477,6 +504,8 @@ def critique_draft(
         "fixes must not introduce a new fact. "
         "Flag nestled, hidden gem, world-class, and essay openers such as Overall or Historically. "
         "Also list under unsupported any sentence about weather, snow, scenery, mood, fireplaces, or atmosphere, and any sentence no NOTES item backs. "
+        "Also list under unsupported any first-person sentence that narrates a trip, stay, conversation, or feeling, "
+        "and any sentence stating trail, lift, acreage, or vertical totals (those are printed on the page from the database). "
         "If the draft is fine, return empty arrays."
     )
     user = f"NOTES:\n{json.dumps(notes, ensure_ascii=False)}\n\nDRAFT:\n{draft}\n"
@@ -546,7 +575,7 @@ def edit_draft(
         "If the draft is already inside the range, do not shorten it. "
         "Do not add any fact that is not already in NOTES or the draft. "
         "Delete unsupported claims and banned phrases. "
-        "Keep first person I/we as the assigned visitor. Do not lecture the reader as you/your. "
+        "Write in third person. Delete first-person visit sentences (trips, stays, conversations, feelings) and trail/lift/acre/vertical totals instead of paraphrasing them. "
         "Replace em dashes and spaced hyphen asides with commas, periods, or parentheses. "
         + _TICKETS_ASIDE_RULE
         + _GROUNDING_RULE
@@ -590,10 +619,11 @@ def extend_draft(
     if not bedrock._copy_under_min(bedrock.measure_copy(draft, tier), goal):
         return draft
     system = (
-        "You are the editor. The draft is too short for its print column. "
+        "You are the editor. The draft is under its print-column minimum. "
         f"{bedrock._measured_brief(bedrock.measure_copy(draft, tier), goal)} "
         f"{bedrock.layout_instruction(tier)} "
-        "Keep every existing sentence. If the draft is short, add from unused *story* NOTES only "
+        "A short grounded page beats a padded one: if unused NOTES are thin or catalog, return the draft unchanged. "
+        "Otherwise keep every existing sentence and add from unused *story* NOTES only "
         "(history, who runs it, terrain character, how you get there, where you stay). "
         "Do not copy unused catalog NOTES. "
         "Do not repeat an idea already in the draft, and do not add any fact that is not in NOTES. "
@@ -649,14 +679,14 @@ def write_from_outline(
         prev = parts[-1][-180:] if parts else ""
         nxt = usable_beats[index + 1] if index + 1 < len(usable_beats) else ""
         handoff = (
-            f"Previous paragraph ended: {prev!r}. Continue from that moment; do not restart the page. "
+            f"Previous paragraph ended: {prev!r}. Continue the article; do not restart the page. "
             if prev
-            else "This is the opening paragraph. Begin the visit; do not dump a fact list. "
+            else "This is the opening paragraph. Open on the strongest fact for this beat; do not dump a fact list. "
         )
         handoff += (
             f"End so the next paragraph can cover: {nxt}. "
             if nxt
-            else "This is the closing paragraph; leave one lasting detail, not a hard stop mid-visit. "
+            else "This is the closing paragraph; leave one lasting detail, not a hard stop mid-article. "
         )
         system = (
             "You are the writer. Write one paragraph for this story beat in a continuous article. "
@@ -709,7 +739,7 @@ def rewrite_draft(
     angle = angle or visitor_angle(tier, resort_label=resort_label)
     merge = _SMALL_MERGE_RULE if _tier_key(tier) == "small" else ""
     system = (
-        "You rewrite the edited draft as the assigned visitor. "
+        "You rewrite the edited draft as plain third-person atlas prose shaped by the PAGE FORM. "
         "Follow OUTLINE order. "
         + _VOICE_RULE
         + _angle_rule(angle)
@@ -719,7 +749,7 @@ def rewrite_draft(
         + _TICKETS_ASIDE_RULE
         + "Weave a through-line: each paragraph must hand off to the next. "
         "Smooth hard resets between topic blocks; the page should feel like one article, not a fact sheet. "
-        "Keep first person as the visitor. Strip em dashes and spaced hyphen asides. "
+        "Write in third person. Delete first-person visit sentences and trail/lift/acre/vertical totals instead of paraphrasing them. Strip em dashes and spaced hyphen asides. "
         "Do not open with the resort name. Do not paste outline headings. "
         f"{bedrock._measured_brief(bedrock.measure_copy(draft, tier), goal)} "
         f"{bedrock.layout_instruction(tier)} "
@@ -881,6 +911,8 @@ def finish_prose(
     tier: str,
 ) -> str:
     """Apply note distances, drop foreign sentences, and scrub duplicate sentences in code."""
+    text = drop_narrator_sentences(text)
+    text = drop_stat_sentences(text)
     text = reconcile_distances(text, notes)
     text = drop_foreign_sentences(text, notes, name=name, country=country, state=state)
     text = drop_duplicate_sentences(text)

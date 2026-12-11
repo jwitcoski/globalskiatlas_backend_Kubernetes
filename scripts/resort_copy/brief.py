@@ -289,89 +289,132 @@ STORY_PARTS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 # Older name used by tests/imports.
 NARRATIVE_BEATS = STORY_PARTS
 
-_SMALL_ANGLES: tuple[dict[str, str], ...] = (
-    {
-        "id": "local_family",
-        "label": "local family bringing kids to the town hill",
+# Page forms (v2). Variety comes from form and material selection, not from an
+# invented first-person narrator. The form is chosen from the strongest brief
+# sections (page_form_for_brief); without a brief, visitor_angle rotates forms
+# deterministically by resort id so pages still differ from each other.
+PAGE_FORMS: dict[str, dict[str, str]] = {
+    "history_led": {
+        "label": "history-led page",
         "brief": (
-            "You are a local parent who brings the kids to this town hill. Write the page yourself: "
-            "short drive, beginner terrain, lodge snacks, after-school or weekend ritual."
+            "Open with how the place started and who has run it since. "
+            "Then describe the terrain as it is now, then access and stay."
         ),
     },
-    {
-        "id": "after_work",
-        "label": "after-work or weeknight local",
+    "terrain_led": {
+        "label": "terrain-led page",
         "brief": (
-            "You are a local who skis after work or on a weeknight. Write the page yourself: "
-            "lights, a short window on snow, parking, getting home the same evening."
+            "Open with what the skiing is actually like: character, snow, "
+            "what is deliberately absent as well as what is present. "
+            "Then history in brief, access, and stay."
         ),
     },
-    {
-        "id": "first_timer",
-        "label": "learn-to-ski first-timer at the neighborhood hill",
+    "practical_led": {
+        "label": "getting-there-and-buying-led page",
         "brief": (
-            "You are on a first learn-to-ski day at the neighborhood hill. Write the page yourself: "
-            "lessons, gentle pitches, rental shack, a first day that stays close to town."
+            "Open with the practical decisions: how to arrive, how tickets "
+            "and passes actually work here, parking and reservations. "
+            "Then terrain, history, and stay."
         ),
     },
-)
-_MEDIUM_ANGLES: tuple[dict[str, str], ...] = (
-    {
-        "id": "student",
-        "label": "high-school or college skier",
+    "stay_led": {
+        "label": "town-and-stay-led page",
         "brief": (
-            "You are a high-school or college skier. Write the page yourself: carpool, night laps, "
-            "the park, a weekend mountain, a cheap way to spend the season."
+            "Open with the town, lodging, and food that frame the ski trip. "
+            "Then terrain, history, and access."
         ),
     },
-    {
-        "id": "ski_culture",
-        "label": "local who lives the ski culture around this mountain",
+    "overview_led": {
+        "label": "overview-led page",
         "brief": (
-            "You live here and this hill is the town's winter. Write the page yourself: "
-            "the lodge crowd, season-long regulars, race nights, the town that winters with the hill."
+            "Open with what kind of hill this is and who it suits, then "
+            "history, terrain, access, and stay, as far as NOTES support each."
         ),
     },
-    {
-        "id": "weekend_regular",
-        "label": "weekend regular who treats this as a home mountain",
+    "essentials": {
+        "label": "short essentials page",
         "brief": (
-            "You drive in from the next city or valley every weekend and this is home mountain. "
-            "Write the page yourself: the pass, favorite laps, where you eat, why you keep coming back."
+            "NOTES are thin. Write only the essentials NOTES support, in two "
+            "or three short paragraphs. A short grounded page is correct; "
+            "do not invent material to complete a template."
         ),
     },
-)
-_LARGE_ANGLE = {
-    "id": "destination",
-    "label": "destination skier coming in from out of town",
-    "brief": (
-        "You flew or drove in from out of town. Write the page yourself: "
-        "the trip in, where you sleep, how a few days on this mountain actually go."
-    ),
 }
 
+# First beat part per form; remaining parts follow in this order when NOTES
+# support them. Unfilled parts are skipped by default_visitor_beats.
+FORM_ORDER: dict[str, tuple[str, ...]] = {
+    "history_led": ("history", "overview", "terrain", "access", "stay"),
+    "terrain_led": ("terrain", "overview", "history", "access", "stay"),
+    "practical_led": ("access", "overview", "terrain", "history", "stay"),
+    "stay_led": ("stay", "terrain", "overview", "history", "access"),
+    "overview_led": ("overview", "history", "terrain", "access", "stay"),
+    "essentials": ("overview", "terrain", "access", "stay", "history"),
+}
 
-def _angle_from(pool: tuple[dict[str, str], ...], seed: str) -> dict[str, str]:
+_FORM_POOLS: dict[str, tuple[str, ...]] = {
+    "small": ("overview_led", "terrain_led", "practical_led"),
+    "medium": ("history_led", "terrain_led", "stay_led"),
+    "large": ("terrain_led", "practical_led", "history_led"),
+}
+
+_ESSENTIALS_MAX_CHARS = 1800
+
+
+def form_angle(form_id: str) -> dict[str, str]:
+    form = PAGE_FORMS.get(form_id) or PAGE_FORMS["overview_led"]
+    return {"id": form_id if form_id in PAGE_FORMS else "overview_led", **form}
+
+
+def page_form_for_brief(brief: str) -> str:
+    """Pick the page form from the strongest brief sections. Deterministic."""
+    sections = brief_sections(brief)
+
+    def chars(keys: tuple[str, ...]) -> int:
+        return sum(len(str(x)) for k in keys for x in sections.get(k, []))
+
+    total = chars(BRIEF_SECTIONS)
+    if total < _ESSENTIALS_MAX_CHARS:
+        return "essentials"
+    scores = {
+        "history_led": chars(("history",)),
+        "terrain_led": chars(("terrain", "school", "scene")),
+        "practical_led": chars(("access", "prices", "passes", "season")),
+        "stay_led": chars(("lodging", "food", "town")),
+    }
+    best = max(scores, key=lambda fid: scores[fid])
+    if scores[best] < 0.22 * total:
+        return "overview_led"
+    return best
+
+
+def _form_from(pool: tuple[str, ...], seed: str) -> str:
     digest = hashlib.sha1(seed.encode("utf-8")).hexdigest()
-    idx = int(digest[:8], 16) % len(pool)
-    return dict(pool[idx])
+    return pool[int(digest[:8], 16) % len(pool)]
 
 
 def visitor_angle(
     tier: str,
     winter_sports_id: str | None = None,
     resort_label: str = "",
+    brief: str | None = None,
 ) -> dict[str, str]:
-    """Who writes the page. Small and medium rotate three visitors; large is the destination skier."""
+    """Page form for this resort.
+
+    With a brief, the form follows the strongest sections in NOTES
+    (page_form_for_brief). Without one, forms rotate deterministically by
+    resort id per tier, preserving page-to-page variety. The returned dict
+    keeps the old {id, label, brief} shape, but the brief is third-person
+    form guidance, not a first-person persona to impersonate.
+    """
     from .config import _tier_key
 
+    if brief:
+        return form_angle(page_form_for_brief(brief))
     key = _tier_key(tier)
+    pool = _FORM_POOLS.get(key) or _FORM_POOLS["small"]
     seed = str(winter_sports_id or "").strip() or str(resort_label or "").strip() or key
-    if key == "large":
-        return dict(_LARGE_ANGLE)
-    if key == "medium":
-        return _angle_from(_MEDIUM_ANGLES, seed)
-    return _angle_from(_SMALL_ANGLES, seed)
+    return form_angle(_form_from(pool, seed))
 
 
 # Back-compat name used by older tests/imports.
@@ -399,22 +442,31 @@ def default_visitor_beats(
     *,
     angle: dict[str, str] | None = None,
 ) -> list[str]:
-    """Deterministic 5-part outline. Angle only colors the opening beat."""
+    """Deterministic outline in PAGE FORM order.
+
+    Only parts with brief sections are included (overview always is), so thin
+    NOTES yield fewer beats instead of a forced five-part template.
+    """
     sections = brief_sections(brief)
-    lens = (angle or {}).get("label") or ""
+    by_key = {key: (line, sources) for key, line, sources in STORY_PARTS}
+    form_id = (angle or {}).get("id") or "overview_led"
+    order = FORM_ORDER.get(form_id) or FORM_ORDER["overview_led"]
     beats: list[str] = []
-    for key, line, sources in STORY_PARTS:
+    overview_line = by_key["overview"][0]
+    for key in order:
+        line, sources = by_key[key]
         filled = any(sections.get(src) for src in sources)
         if not filled and key != "overview":
             continue
-        text = line
-        if key == "overview" and lens:
-            text = f"Overview through a {lens}: what kind of hill this is and who it suits"
-        beats.append(text)
+        beats.append(line)
         if len(beats) >= beat_cap:
             break
     if not beats:
         beats = [line for _key, line, _src in STORY_PARTS[: max(1, beat_cap)]]
+    if overview_line not in beats:
+        beats = [overview_line, *beats]
+    if form_id == "essentials":
+        beat_cap = min(beat_cap, 3)
     return beats[:beat_cap]
 
 

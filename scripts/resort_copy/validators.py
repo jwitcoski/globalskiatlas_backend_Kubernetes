@@ -612,6 +612,61 @@ def drop_foreign_sentences(text: str, notes: list[dict[str, Any]], *, name: str,
     return "\n\n".join(paras)
 
 
+# First-person travelogue leakage: an invented narrator ("I flew in...",
+# "we stayed...", "my last morning..."). A standalone capitalI followed by a
+# lowercase word is always a narrator pronoun; highway names like I-81 have
+# no space after the I and are safe. we/my/our are matched only with travel
+# verbs/nouns so quoted resort copy ("our snowmaking crew") is not dropped.
+_NARRATOR = re.compile(
+    r"(?<![A-Za-z\-])I\s+[a-z]"
+    r"|\bme\b"
+    r"|\b(?:we|us)\s+(?:stayed|slept|booked|bought|drove|flew|met|found|took|got|had|have|were|are|can|could|would|will|left|came|went|skied|rode|spent|decided|kept|watched)\b"
+    r"|\b(?:my|our)\s+(?:last\s+|first\s+|next\s+|few\s+)?(?:trip|visit|stay|flight|drive|morning|afternoon|evening|week|weekend|friends|family|group|car|tickets?|pass|legs|home(?:\s+mountain)?)\b",
+    re.IGNORECASE,
+)
+
+# Trail/lift/acre/vertical totals in prose. The page fact block prints
+# database (OSM) stats; resort-marketing totals in NOTES contradict them.
+_STAT_TOTAL = re.compile(
+    r"\b\d[\d,]*\s+(?:trails?|lifts?|acres)\b"
+    r"|\b\d[\d,]*\s+of\s+(?:the\s+)?(?:[a-z]+\s+)?acres\b"
+    r"|\bvertical\s+(?:drop|feet)\b"
+    r"|\b\d[\d,]*\s+feet\s+of\s+vertical\b",
+    re.IGNORECASE,
+)
+
+
+def _drop_sentences_matching(text: str, pattern: re.Pattern[str]) -> str:
+    paras: list[str] = []
+    for para in bedrock._paragraphs(text):
+        kept = [
+            sentence
+            for sentence in re.split(r"(?<=[.!?])\s+", para)
+            if not pattern.search(sentence)
+        ]
+        if kept:
+            paras.append(" ".join(kept))
+    return "\n\n".join(paras)
+
+
+def drop_narrator_sentences(text: str) -> str:
+    """Delete sentences narrated by an invented first-person visitor."""
+    return _drop_sentences_matching(text or "", _NARRATOR)
+
+
+def drop_stat_sentences(text: str) -> str:
+    """Delete sentences stating trail/lift/acre/vertical totals."""
+    return _drop_sentences_matching(text or "", _STAT_TOTAL)
+
+
+def has_narrator_sentences(text: str) -> bool:
+    return bool(_NARRATOR.search(text or ""))
+
+
+def has_stat_sentences(text: str) -> bool:
+    return bool(_STAT_TOTAL.search(text or ""))
+
+
 def length_report(text: str, tier: str) -> dict[str, Any]:
     measured = bedrock.measure_copy(text or "", tier)
     goal = bedrock.copy_goal_for_tier(tier)
@@ -655,8 +710,16 @@ def deterministic_critique(
     fixes: list[str] = []
     if name and (draft or "").lstrip().lower().startswith(name.lower()):
         fixes.append("The page title is the resort name. Rewrite the opening so it does not start with that name.")
-    if re.search(r"\byou(?:'ll| should)\b|\byour (?:family|trip|vacation)\b", draft or "", re.IGNORECASE):
-        fixes.append("Do not lecture the reader as you/your; write as the assigned visitor (I/we).")
+    if has_narrator_sentences(draft or ""):
+        fixes.append(
+            "Write in third person. Delete first-person visit sentences (trips taken, "
+            "stays, conversations, feelings); keep only facts from NOTES."
+        )
+    if has_stat_sentences(draft or ""):
+        fixes.append(
+            "Delete trail, lift, acreage, and vertical totals from the prose; "
+            "the fact block prints database stats and the two contradict each other."
+        )
     if "\u2014" in (draft or "") or "\u2013" in (draft or "") or re.search(
         r"\s-\s[^-].{0,80}?-\s", draft or ""
     ):

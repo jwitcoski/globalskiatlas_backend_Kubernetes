@@ -154,6 +154,7 @@ def top_up_notes(
     extra_windows: int = 0,
     extra_note_goal: int = 0,
     max_windows: int | None = None,
+    force_amenity_search: bool = False,
 ) -> tuple[list[dict[str, Any]], int, list[dict[str, str]], int, set[str]]:
     """Grow the note pile until both the note-count floor and the plate characters are met.
 
@@ -185,14 +186,21 @@ def top_up_notes(
             return max_windows
         return TOPUP_MAX_WINDOWS_IF_SHORT + extra_windows
 
+    def amenity_pending() -> bool:
+        # Rentals/lessons are core-revenue amenities; a full note pile that
+        # never established either is not actually done when forced.
+        if not force_amenity_search:
+            return False
+        return any(g in ("rentals", "ski_instructors", "terrain_park", "snowmaking", "night", "childcare", "nordic", "snowtubing", "glacier") for g in gap_topics(notes))
+
     def done() -> bool:
-        if pantry() >= char_target and len(notes) >= note_floor:
+        if pantry() >= char_target and len(notes) >= note_floor and not amenity_pending():
             return True
         if extra_note_goal and (len(notes) - start_count) >= extra_note_goal and enough_to_write():
             return True
         return windows_read >= window_budget()
 
-    if pantry() >= char_target and len(notes) >= note_floor:
+    if pantry() >= char_target and len(notes) >= note_floor and not amenity_pending():
         return notes, attempts, errors, windows_read, mined
     print(
         f"top-up: {len(notes)} notes, {pantry()} chars; need {note_floor} notes and "
@@ -206,6 +214,10 @@ def top_up_notes(
         if done():
             break
         fact_gaps = [g for g in gap_topics(notes) if g in ("pass", "passes", "price", "prices")]
+        if force_amenity_search:
+            for gap in gap_topics(notes):
+                if gap in ("rentals", "ski_instructors", "terrain_park", "snowmaking", "night", "childcare", "nordic", "snowtubing", "glacier") and gap not in fact_gaps:
+                    fact_gaps.append(gap)
         if round_index == 0 and fact_gaps:
             queries = topic_queries(name, state, country, fact_gaps, tier=tier)
             before = len(snippets)

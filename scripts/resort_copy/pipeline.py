@@ -29,7 +29,9 @@ from .brief import (
     writing_notes,
 )
 from .filters import (
+    extract_filters,
     filter_row,
+    missing_amenity_topics,
 )
 from .key_points import assemble_key_points
 from .notes import (
@@ -80,6 +82,11 @@ CheckpointCallback = Callable[[str, dict[str, Any]], None]
 
 def _gap_topics(notes: list[dict[str, Any]]) -> list[str]:
     gaps = list(_missing_topics(notes))
+    # Core-revenue amenities: ask until rentals/lessons are established from
+    # notes evidence, even when the rest of the pile is already full.
+    for topic in missing_amenity_topics(notes=notes):
+        if topic not in gaps:
+            gaps.append(topic)
     have = {section_for_note(note) for note in notes}
     for section in (
         "history",
@@ -532,6 +539,52 @@ def run_passes(
         windows_read += win
         validation_errors.extend(topup_errors)
         stage_timings["near_miss_top_up"] = round(time.time() - started, 2)
+    if not pantry_lean:
+        # Rentals and lessons are core revenue services at almost every ski
+        # area, but a news-rich pile can fill every floor without ever
+        # establishing either. One bounded, amenity-targeted round closes
+        # that gap with real evidence before the prior in filter_row applies.
+        amenity_flags = extract_filters(notes=notes, snippets=snippets, key_points=key_points)
+        # High-value columns trigger the round; childcare/nordic/tubing/
+        # glacier join as search topics whenever it runs (and via normal
+        # top-up gaps otherwise), keeping the walker cost bounded.
+        amenity_missing = [
+            key
+            for key in ("ski_rentals", "ski_instructors", "terrain_park", "snowmaking", "night_skiing")
+            if amenity_flags[key]["value"] is None
+        ]
+        if amenity_missing:
+            print(
+                f"search: amenity check ({', '.join(amenity_missing)} unestablished); "
+                "one targeted top-up round",
+                file=sys.stderr,
+                flush=True,
+            )
+            started = time.time()
+            notes, att, topup_errors, win, mined = top_up_notes(
+                notes,
+                snippets,
+                resort_label=resort_label,
+                name=name,
+                state=state,
+                country=country,
+                tier=print_tier,
+                base_url=base_url,
+                model=search_model,
+                num_ctx=search_ctx,
+                timeout=timeout,
+                page_limit=TIER_PAGES.get(print_tier, 4),
+                use_ddg=use_ddg,
+                gap_topics=_gap_topics,
+                checkpoint=checkpoint,
+                mined=mined,
+                max_windows=8,
+                force_amenity_search=True,
+            )
+            attempts += att
+            windows_read += win
+            validation_errors.extend(topup_errors)
+            stage_timings["amenity_top_up"] = round(time.time() - started, 2)
     stage_timings["sticky_search"] = round(sticky_seconds, 2)
     stage_timings["top_up"] = round(topup_seconds, 2)
     stage_timings["top_up_windows"] = windows_read
@@ -682,7 +735,7 @@ def run_passes(
     elif _tier_key(tier) == "medium":
         page_ctx = max(num_ctx, 8192)
     started = time.time()
-    angle = visitor_angle(tier, winter_sports_id=winter_sports_id, resort_label=resort_label)
+    angle = visitor_angle(tier, winter_sports_id=winter_sports_id, resort_label=resort_label, brief=brief)
     beats = outline_beats(
         body_notes,
         resort_label=resort_label,

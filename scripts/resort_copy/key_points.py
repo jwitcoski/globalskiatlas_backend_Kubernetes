@@ -32,6 +32,7 @@ _KEY_POINT_FIELDS = (
     "parking",
     "visit_type",
     "ski_school",
+    "ski_rentals",
     "childcare",
     "season_open",
     "season_close",
@@ -51,6 +52,7 @@ _KEY_POINT_FIELDS = (
 
 _YES_NO_FIELDS = (
     "ski_school",
+    "ski_rentals",
     "childcare",
     "snowmaking",
     "glacier",
@@ -184,12 +186,13 @@ _MONEY = re.compile(
 
 _YES_PATTERNS = {
     "ski_school": r"ski school|ski lessons",
-    "childcare": r"childcare|kids club|day care|daycare",
-    "snowmaking": r"snowmaking|snow making|snow guns",
+    "ski_rentals": r"(?:ski|snowboard|equipment|gear) rentals?|rental (?:shop|center|centre|department)",
+    "childcare": r"childcare|kids club|day care|daycare|babysitting|child ?sitting",
+    "snowmaking": r"snowmaking|snow making|snow guns|artificial snow",
     "glacier": r"\bglacier\b",
-    "night_skiing": r"night ski",
-    "terrain_park": r"terrain park",
-    "nordic": r"\bnordic\b|cross-country|cross country",
+    "night_skiing": r"\bnight ski(?:ing)?\b(?! (?:storage|lockers?))|skiing at night|nighttime skiing",
+    "terrain_park": r"terrain park|snow park|freestyle park|slopestyle",
+    "nordic": r"\bnordic\b|cross-country|cross country|langlauf",
     "tubing": r"snow tubing|snowtubing|tube park|tubing park|tubing hill",
 }
 

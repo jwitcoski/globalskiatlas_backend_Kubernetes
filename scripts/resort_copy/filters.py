@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .config import output_path
+from .config import _tier_key, output_path
 from .pass_chips import (  # noqa: E402
     PASS_CHIPS,
     PASS_COLUMNS,
@@ -138,27 +138,30 @@ _SPECS: tuple[_Spec, ...] = (
     ),
     _Spec(
         "night_skiing",
-        r"night ski(?:ing)?|skiing at night",
+        # \b before "night" so "overnight ski storage" cannot match.
+        r"\bnight ski(?:ing)?\b(?! (?:storage|lockers?))|skiing at night|nighttime skiing|"
+        r"ski(?:ing)? (?:under|by) (?:the )?lights|lit (?:slopes|runs|trails) for night",
         r"\b(?:no|not|without)\b[^.]{0,30}night ski",
     ),
     _Spec(
         "terrain_park",
-        r"terrain parks?|snow parks?",
-        r"\b(?:no|not|without)\b[^.]{0,30}terrain park",
+        r"terrain parks?|snow parks?|freestyle parks?|slopestyle",
+        r"\b(?:no|not|without)\b[^.]{0,30}(?:terrain park|freestyle park)",
     ),
     _Spec(
         "nordic",
-        r"\bnordic\b|cross-country ski|cross country ski",
+        r"\bnordic\b|cross-country ski|cross country ski|langlauf|"
+        r"nordic (?:trails?|centre|center|skiing)",
         r"\b(?:no|not|without)\b[^.]{0,30}(?:nordic|cross-country)",
     ),
     _Spec(
         "childcare",
-        r"childcare|child care|kids'? club|day care|daycare",
-        r"\b(?:no|not|without)\b[^.]{0,30}(?:childcare|child care|kids'? club)",
+        r"childcare|child care|kids'? club|day care|daycare|babysitting|child ?sitting",
+        r"\b(?:no|not|without)\b[^.]{0,30}(?:childcare|child care|kids'? club|daycare)",
     ),
     _Spec(
         "snowmaking",
-        r"snowmaking|snow making|snow guns|snow cannons",
+        r"snowmaking|snow making|snow guns|snow cannons|artificial snow",
         r"\b(?:no|not|without)\b[^.]{0,30}snow ?making",
     ),
     _Spec(
@@ -390,10 +393,30 @@ def missing_amenity_topics(
     snippets: list[dict[str, Any]] | None = None,
     key_points: dict[str, Any] | None = None,
 ) -> list[str]:
-    """Amenities the user filters on that this resort has not confirmed or denied."""
+    """Amenities this resort has not confirmed or denied, in research-priority order.
+
+    Rentals and lessons are mandatory targets: at medium/large downhill
+    areas they are near-universal profit centers, so a null there almost
+    always means research never asked, not that the amenity is absent.
+    The remaining columns genuinely vary, so they are research targets
+    rather than priors (a null there is filled by evidence, not inference).
+    """
     flags = extract_filters(notes=notes, snippets=snippets, key_points=key_points)
-    wanted = ("snowtubing", "ski_rentals", "ski_instructors")
-    return [key for key in wanted if flags[key]["value"] is None]
+    # Return research topic names (queries._TOPIC_QUERY keys), not fact
+    # column names: ski_rentals the column is the "rentals" topic.
+    # Order is research priority (core revenue first).
+    topic_for = {
+        "ski_rentals": "rentals",
+        "ski_instructors": "ski_instructors",
+        "terrain_park": "terrain_park",
+        "snowmaking": "snowmaking",
+        "night_skiing": "night",
+        "childcare": "childcare",
+        "nordic": "nordic",
+        "snowtubing": "snowtubing",
+        "glacier": "glacier",
+    }
+    return [topic_for[key] for key in topic_for if flags[key]["value"] is None]
 
 
 def _point_text(value: Any) -> str:
@@ -684,6 +707,39 @@ def filter_row(
     key_points: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     flags = extract_filters(notes=notes, snippets=snippets, key_points=key_points)
+    # Last-resort prior for core-revenue amenities. In the harvested corpus,
+    # medium/large resorts with evidence are ~100% true for rentals and
+    # lessons (216/216 and 261/261); a null there means research missed, not
+    # absence. Small hills keep null unless evidence is found (community
+    # rope tows genuinely may have neither). Inference is labeled in the
+    # evidence text so it is distinguishable from a sourced yes.
+    if tier and _tier_key(str(tier)) in ("medium", "large"):
+        for key in ("ski_rentals", "ski_instructors"):
+            if flags[key]["value"] is None:
+                flags[key] = {
+                    "value": True,
+                    "evidence": (
+                        "inferred: standard operation at a medium/large ski area "
+                        "(rentals/lessons are core revenue services)"
+                    ),
+                    "source": "",
+                    "sources": [],
+                }
+    # Snowmaking prior, large tier only. Corpus: 56/56 large resorts with
+    # evidence have snowmaking; the only falses are small hills. Medium
+    # European/Japanese areas can genuinely lack it, so they stay
+    # research-only. Unlike rentals, this is a strong base rate, not a
+    # universality claim -- hence the explicit inferred label.
+    if tier and _tier_key(str(tier)) == "large" and flags["snowmaking"]["value"] is None:
+        flags["snowmaking"] = {
+            "value": True,
+            "evidence": (
+                "inferred: standard operation at a large ski area "
+                "(snowmaking is near-universal at large monitored resorts)"
+            ),
+            "source": "",
+            "sources": [],
+        }
     row: dict[str, Any] = {
         "winterSportsId": winter_sports_id,
         "pageId": page_id,

@@ -409,13 +409,76 @@ class LengthAndCriticTests(unittest.TestCase):
         )
 
     def test_sticky_counts_grow_with_tier(self) -> None:
-        self.assertEqual(len(stickies_for_tier("small")), 10)
-        self.assertEqual(len(stickies_for_tier("medium")), 16)
+        self.assertEqual(len(stickies_for_tier("small")), 12)
+        self.assertEqual(len(stickies_for_tier("medium")), 18)
         self.assertGreaterEqual(len(stickies_for_tier("large")), 16)
         self.assertEqual(stickies_for_tier("small")[0].id, "setting")
         self.assertEqual(len(stickies_for_tier("small", lean=True)), 4)
         self.assertEqual(len(stickies_for_tier("medium", lean=True)), 6)
         self.assertEqual(len(stickies_for_tier("large", lean=True)), 8)
+        # Amenity fact stickies sit right after rentals so every tier asks.
+        small_ids = [sticky.id for sticky in stickies_for_tier("small")]
+        for wanted in ("terrain_park", "childcare", "nordic_glacier"):
+            self.assertIn(wanted, small_ids)
+
+    def test_pass_roster_name_matching(self) -> None:
+        from resort_copy.pass_lists import (
+            _atlas_key_index,
+            _clean_listed_name,
+            atlas_index,
+            match_listed,
+        )
+
+        def row(name: str, wid: str) -> dict:
+            return {
+                "english_name": name,
+                "name": name,
+                "winter_sports_id": wid,
+                "state": "Colorado",
+                "country": "United States of America",
+            }
+
+        atlas = atlas_index(
+            [
+                row("Breckenridge", "1"),
+                row("Stevens Pass Ski Area", "2"),
+                row("Okemo Mountain", "3"),
+                row("North Corridor Trail", "4"),
+                row("Star", "5"),
+                row("Eldora", "6"),
+            ]
+        )
+        keys = _atlas_key_index(atlas)
+
+        def wid_of(listed: str) -> str | None:
+            hit, _score, _rivals = match_listed(listed, atlas, key_index=keys)
+            return hit["winter_sports_id"] if hit else None
+
+        self.assertEqual(wid_of("Breck"), "1")  # prefix nickname
+        self.assertEqual(wid_of("Stevens Pass"), "2")  # token containment
+        self.assertEqual(wid_of("Okemo"), "3")  # leading-token key
+        self.assertEqual(wid_of("Eldora Mountain Resort"), "6")  # atlas name is the prefix
+        # Suffix containment used to bogus-match Northstar -> North Corridor Trail.
+        self.assertIsNone(wid_of("Northstar"))
+        self.assertEqual(_clean_listed_name("**Verbier 4 Vallées**"), "Verbier 4 Vallées")
+        self.assertEqual(_clean_listed_name("https://www.epicaustraliapass.com.au"), "")
+        self.assertEqual(_clean_listed_name("Snow.com"), "")
+
+    def test_overlay_only_clears_completed_chips(self) -> None:
+        # A chip whose operator list harvested zero names this build (Epic's
+        # JS-walled pages) must never be asserted False by the overlay.
+        from unittest.mock import patch
+
+        from resort_copy.pass_lists import apply_overlay
+
+        amenities: dict = {}
+        overlay = {"9": {"epic": True}}
+        with patch("resort_copy.pass_lists.complete_chip_keys", return_value={"ikon", "indy"}):
+            apply_overlay(amenities, "9", overlay=overlay)
+        self.assertTrue(amenities["epic"])
+        self.assertFalse(amenities["ikon"])  # completed chip, not asserted -> cleared
+        self.assertFalse(amenities["indy"])
+        self.assertNotIn("power_pass", amenities)  # incomplete chip -> untouched
 
     def test_stay22_weekend_bookmarks_by_hemisphere(self) -> None:
         today = date(2026, 11, 19)
@@ -991,7 +1054,7 @@ class BriefTests(unittest.TestCase):
         self.assertNotIn("belongs to the highway", _VOICE_EXAMPLE.lower())
         self.assertNotIn("clocking a season", _VOICE_EXAMPLE.lower())
 
-    def test_small_angles_rotate_and_are_stable(self) -> None:
+    def test_page_forms_rotate_and_are_stable(self) -> None:
         from resort_copy.brief import visitor_angle
 
         a = visitor_angle("small", winter_sports_id="111")
@@ -1003,10 +1066,17 @@ class BriefTests(unittest.TestCase):
         med_b = visitor_angle("medium", winter_sports_id="222")
         self.assertEqual(med_a["id"], med_b["id"])
         med_ids = {visitor_angle("medium", winter_sports_id=str(i))["id"] for i in range(40)}
-        self.assertEqual(med_ids, {"student", "ski_culture", "weekend_regular"})
-        self.assertEqual(visitor_angle("large", winter_sports_id="1")["id"], "destination")
+        self.assertEqual(med_ids, {"history_led", "terrain_led", "stay_led"})
+        large_ids = {visitor_angle("large", winter_sports_id=str(i))["id"] for i in range(40)}
+        self.assertEqual(large_ids, {"terrain_led", "practical_led", "history_led"})
+        # Forms are third-person guidance, never a persona to impersonate.
+        from resort_copy.brief import PAGE_FORMS
 
-    def test_five_part_fallback_keeps_order(self) -> None:
+        for form in PAGE_FORMS.values():
+            self.assertNotIn("Write the page yourself", form["brief"])
+            self.assertFalse(form["brief"].startswith("You are"), form)
+
+    def test_thin_brief_gets_essentials_beats(self) -> None:
         from resort_copy.brief import default_visitor_beats, visitor_angle
 
         brief = (
@@ -1016,15 +1086,25 @@ class BriefTests(unittest.TestCase):
             "[access]\nTen minutes from town.\n\n"
             "[lodging]\nA cafeteria at the base.\n"
         )
-        angle = visitor_angle("small", winter_sports_id="9")
+        angle = visitor_angle("small", winter_sports_id="9", brief=brief)
+        self.assertEqual(angle["id"], "essentials")
         beats = default_visitor_beats(brief, 5, angle=angle)
-        blob = " ".join(beats).lower()
-        self.assertIn("overview", blob)
-        self.assertIn("history", blob)
-        self.assertIn("terrain", blob)
-        self.assertIn("access", blob)
-        self.assertTrue("stay" in blob or "lodging" in blob, beats)
+        self.assertLessEqual(len(beats), 3, beats)
         self.assertTrue(beats[0].lower().startswith("overview"), beats)
+
+    def test_history_rich_brief_gets_history_led_order(self) -> None:
+        from resort_copy.brief import default_visitor_beats, page_form_for_brief, visitor_angle
+
+        history = " ".join(f"The hill opened in year{i} under its founder family{i}." for i in range(45))
+        brief = (
+            f"[history]\n{history}\n\n"
+            "[terrain]\nA short face.\n\n"
+            "[access]\nTen minutes from town.\n"
+        )
+        self.assertEqual(page_form_for_brief(brief), "history_led")
+        angle = visitor_angle("large", winter_sports_id="9", brief=brief)
+        beats = default_visitor_beats(brief, 5, angle=angle)
+        self.assertTrue(beats[0].lower().startswith("history"), beats)
 
     def test_duplicate_sentences_dropped_in_code(self) -> None:
         from resort_copy.validators import drop_duplicate_sentences, duplicate_sentences
@@ -1061,7 +1141,7 @@ class BriefTests(unittest.TestCase):
         self.assertTrue(report["contradictions"])
         self.assertTrue(report["fixes"])
 
-    def test_tickets_aside_and_second_person_critique(self) -> None:
+    def test_tickets_aside_and_third_person_critique(self) -> None:
         from resort_copy.writing import attach_tickets_aside, tickets_passes_aside
 
         notes = [
@@ -1076,7 +1156,8 @@ class BriefTests(unittest.TestCase):
         self.assertIn("Ikon", aside)
         body = "Brighton sits up Big Cottonwood Canyon. You'll drive from the airport in under an hour — if traffic is light."
         critique = deterministic_critique(body, notes, name="Brighton Resort", tier="medium")
-        self.assertTrue(any("you" in f.lower() for f in critique["fixes"]), critique["fixes"])
+        # Practical second person is allowed; the critic must not push first person.
+        self.assertFalse(any("assigned visitor" in f.lower() for f in critique["fixes"]), critique["fixes"])
         self.assertTrue(any("dash" in f.lower() for f in critique["fixes"]), critique["fixes"])
         final = attach_tickets_aside(
             body, notes, {"pass_products": [{"value": "Ikon"}]}, as_of="Nov 30, 2026"
@@ -1084,6 +1165,51 @@ class BriefTests(unittest.TestCase):
         self.assertIn("Tickets and passes", final)
         self.assertNotIn("$72", final)
         self.assertTrue(final.rstrip().endswith(aside.rstrip()))
+
+    def test_tickets_aside_drops_money_sentences_keeps_pass_sentence(self) -> None:
+        from resort_copy.writing import tickets_passes_aside
+
+        notes = [
+            {
+                "topic": "pass",
+                "text": (
+                    "Alta sells its own season pass with no blackout dates. "
+                    "Passholders can add an Ikon Pass for $859. "
+                    "Alta is a Mountain Collective destination."
+                ),
+            }
+        ]
+        aside = tickets_passes_aside(notes, {})
+        self.assertNotIn("$859", aside)
+        self.assertIn("no blackout dates", aside)
+        self.assertIn("Mountain Collective", aside)
+
+    def test_narrator_and_stat_sentences_dropped_in_code(self) -> None:
+        from resort_copy.validators import drop_narrator_sentences, drop_stat_sentences
+        from resort_copy.writing import finish_prose
+
+        page = (
+            "I flew into the nearest airport and drove to the lot. "
+            "The road climbs eight miles above the canyon floor. "
+            "Six major lifts serve 2,614 acres and 118 trails. "
+            "We stayed slopeside for three days. "
+            "The area has been independently owned since 1938."
+        )
+        cleaned = finish_prose(page, [], name="Alta Ski Area", country="United States of America", state="Utah", tier="large")
+        self.assertNotIn("I flew", cleaned)
+        self.assertNotIn("We stayed", cleaned)
+        self.assertNotIn("2,614 acres", cleaned)
+        self.assertIn("independently owned since 1938", cleaned)
+        self.assertEqual(drop_narrator_sentences("My last morning was clear. Snow fell overnight."), "Snow fell overnight.")
+        self.assertEqual(drop_stat_sentences("The tram rises 4,139 vertical feet above the valley."), "")
+
+    def test_critique_flags_narrator_and_stat_totals(self) -> None:
+        notes = [{"topic": "history", "text": "Opened in 1938 as an independent ski area."}]
+        body = "I met a passholder on the lift. The mountain spreads 2,500 acres of terrain."
+        critique = deterministic_critique(body, notes, name="Alta Ski Area", tier="large")
+        blob = " ".join(critique["fixes"]).lower()
+        self.assertIn("third person", blob)
+        self.assertIn("vertical totals", blob)
 
 
 if __name__ == "__main__":

@@ -63,6 +63,79 @@ class FilterTests(unittest.TestCase):
     def test_key_point_yes_counts(self) -> None:
         flags = extract_filters(key_points={"ski_school": {"value": "yes"}})
         self.assertTrue(flags["ski_instructors"]["value"])
+        flags = extract_filters(key_points={"ski_rentals": {"value": "yes"}})
+        self.assertTrue(flags["ski_rentals"]["value"])
+
+    def test_medium_large_infer_rentals_and_lessons_when_silent(self) -> None:
+        # Corpus prior: medium/large resorts with evidence are ~100% true for
+        # rentals and instructors, so silence at those tiers is a research
+        # miss, not absence. Small hills keep null (some truly have neither).
+        for tier in ("medium", "large"):
+            row = filter_row(resort="Example Mountain", tier=tier, notes=[], snippets=[], key_points={})
+            self.assertTrue(row["ski_rentals"], tier)
+            self.assertTrue(row["ski_instructors"], tier)
+            self.assertIn("inferred", row["evidence"]["ski_rentals"])
+        small = filter_row(resort="Example Rope Tow", tier="small", notes=[], snippets=[], key_points={})
+        self.assertIsNone(small["ski_rentals"])
+        self.assertIsNone(small["ski_instructors"])
+
+    def test_inference_never_overrides_explicit_no(self) -> None:
+        notes = [{"topic": "other", "text": "There are no ski rentals at this small community hill."}]
+        row = filter_row(resort="Community Hill", tier="large", notes=notes, snippets=[], key_points={})
+        self.assertFalse(row["ski_rentals"])
+        self.assertTrue(row["ski_instructors"])
+
+    def test_snowmaking_prior_is_large_only(self) -> None:
+        large = filter_row(resort="Big Mountain", tier="large", notes=[], snippets=[], key_points={})
+        self.assertTrue(large["snowmaking"])
+        self.assertIn("inferred", large["evidence"]["snowmaking"])
+        for tier in ("medium", "small"):
+            row = filter_row(resort="Somewhere", tier=tier, notes=[], snippets=[], key_points={})
+            self.assertIsNone(row["snowmaking"], tier)
+        notes = [{"topic": "other", "text": "There is no snowmaking at this resort."}]
+        row = filter_row(resort="Natural Snow Only", tier="large", notes=notes, snippets=[], key_points={})
+        self.assertFalse(row["snowmaking"])
+
+    def test_no_terrain_park_prior(self) -> None:
+        # Alta and Jackson Hole are large resorts with no terrain park, and
+        # sources state presence but rarely absence -- a prior would invent
+        # parks. Research-only column.
+        row = filter_row(resort="No Park Resort", tier="large", notes=[], snippets=[], key_points={})
+        self.assertIsNone(row["terrain_park"])
+
+    def test_overnight_storage_is_not_night_skiing(self) -> None:
+        # Regression: "Overnight ski storage is available" used to match the
+        # night_skiing yes-regex ("night ski" inside "overnight ski").
+        notes = [{"topic": "other", "text": "Overnight ski storage is available for guests."}]
+        flags = extract_filters(notes=notes)
+        self.assertIsNone(flags["night_skiing"]["value"])
+
+    def test_broader_amenity_phrasing(self) -> None:
+        notes = [
+            {"topic": "other", "text": "Weekend nights offer skiing under the lights until 10pm."},
+            {"topic": "other", "text": "The freestyle park hosts a slopestyle course."},
+            {"topic": "other", "text": "All terrain is covered by artificial snow machines."},
+            {"topic": "other", "text": "A babysitting service watches toddlers while parents ski."},
+            {"topic": "other", "text": "Marked langlauf trails ring the base area."},
+        ]
+        flags = extract_filters(notes=notes)
+        self.assertTrue(flags["night_skiing"]["value"])
+        self.assertTrue(flags["terrain_park"]["value"])
+        self.assertTrue(flags["snowmaking"]["value"])
+        self.assertTrue(flags["childcare"]["value"])
+        self.assertTrue(flags["nordic"]["value"])
+
+    def test_missing_amenity_topics_priority_order(self) -> None:
+        from resort_copy.filters import missing_amenity_topics
+
+        topics = missing_amenity_topics(notes=[])
+        self.assertEqual(
+            topics,
+            ["rentals", "ski_instructors", "terrain_park", "snowmaking", "night",
+             "childcare", "nordic", "snowtubing", "glacier"],
+        )
+        notes = [{"topic": "other", "text": "The rental shop rents skis."}]
+        self.assertNotIn("rentals", missing_amenity_topics(notes=notes))
 
     def test_select_requires_true(self) -> None:
         rows = [

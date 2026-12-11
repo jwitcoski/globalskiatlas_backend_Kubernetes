@@ -17,7 +17,7 @@ export PYTHONPATH=/home/lola/ski/repo/scripts
 export AWS_DEFAULT_REGION=us-east-1
 export AWS_REGION=us-east-1
 export RESORT_FACTS_PUSH=1
-mkdir -p "$BASE/output/ollama_resort_copy/rewritten"
+mkdir -p "$BASE/output/ollama_resort_copy/rewritten_v2"
 echo "=== rewrite written start $(date -u) ===" | tee -a "$LOG"
 /usr/bin/python3 /home/lola/ski/repo/scripts/rewrite_written_essays.py 2>&1 | tee -a "$LOG"
 echo "=== rewrite written exit:$? $(date -u) ===" | tee -a "$LOG"
